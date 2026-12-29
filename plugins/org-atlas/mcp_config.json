@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "org-atlas-server": {
+      "url": "${ORG_ATLAS_URL}",
+      "headers": {
+        "Authorization": "Bearer ${ORG_ATLAS_TOKEN}"
+      }
+    }
+  }
+}

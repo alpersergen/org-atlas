@@ -1,0 +1,183 @@
+"""Service facade keeping OrgStore and pluggable SearchIndex in sync."""
+
+from __future__ import annotations
+
+from org_atlas.models import (
+    EvidenceRecord,
+    OrgChartNode,
+    Person,
+    PersonProfile,
+    RelationType,
+    Responsibility,
+    ResponsibilityStatus,
+    SearchHit,
+    Subject,
+    SubjectType,
+)
+from org_atlas.search.base import SearchDocument, SearchIndex
+from org_atlas.storage.base import OrgStore
+
+
+class OrgAtlasService:
+    """Coordinates structured storage writes with any external SearchIndex."""
+
+    def __init__(self, store: OrgStore, search_index: SearchIndex) -> None:
+        self.store = store
+        self.search_index = search_index
+
+    def _sync_responsibility(self, resp: Responsibility) -> None:
+        person = self.store.get_person(resp.person_handle)
+        subjects = {s.id: s for s in self.store.list_subjects()}
+        subject = subjects.get(resp.subject_id)
+        if not person or not subject:
+            return
+        doc = SearchDocument.from_entities(
+            responsibility=resp,
+            person=person,
+            subject=subject,
+        )
+        self.search_index.index_document(doc)
+
+    def _sync_person_responsibilities(self, handle: str) -> None:
+        for resp in self.store.list_responsibilities(person_handle=handle, limit=500):
+            self._sync_responsibility(resp)
+
+    def search_owners(
+        self,
+        query: str,
+        *,
+        limit: int = 10,
+        subject_type: SubjectType | None = None,
+        include_stale: bool = True,
+    ) -> list[SearchHit]:
+        return self.search_index.search(
+            query,
+            limit=limit,
+            subject_type=subject_type,
+            include_stale=include_stale,
+        )
+
+    def propose_responsibility(
+        self,
+        *,
+        person_handle: str,
+        person_name: str | None = None,
+        subject_name: str,
+        subject_type: SubjectType = SubjectType.DOMAIN,
+        relation: RelationType = RelationType.KNOWS,
+        summary: str,
+        source: str = "agent_update",
+        reference_ref: str | None = None,
+        created_by: str,
+        status: ResponsibilityStatus = ResponsibilityStatus.INFERRED,
+        confidence: float | None = None,
+    ) -> tuple[Responsibility, EvidenceRecord]:
+        resp, ev = self.store.propose_responsibility(
+            person_handle=person_handle,
+            person_name=person_name,
+            subject_name=subject_name,
+            subject_type=subject_type,
+            relation=relation,
+            summary=summary,
+            source=source,
+            reference_ref=reference_ref,
+            created_by=created_by,
+            status=status,
+            confidence=confidence,
+        )
+        self._sync_responsibility(resp)
+        return resp, ev
+
+    def confirm_responsibility(
+        self,
+        *,
+        responsibility_id: str,
+        confirmed_by: str,
+        summary: str | None = None,
+        relation: RelationType | None = None,
+    ) -> Responsibility | None:
+        updated = self.store.confirm_responsibility(
+            responsibility_id=responsibility_id,
+            confirmed_by=confirmed_by,
+            summary=summary,
+            relation=relation,
+        )
+        if updated:
+            self._sync_responsibility(updated)
+        return updated
+
+    def flag_stale(
+        self,
+        *,
+        responsibility_id: str,
+        flagged_by: str,
+        reason: str,
+    ) -> Responsibility | None:
+        updated = self.store.flag_stale(
+            responsibility_id=responsibility_id,
+            flagged_by=flagged_by,
+            reason=reason,
+        )
+        if updated:
+            self._sync_responsibility(updated)
+        return updated
+
+    def upsert_person(self, **kwargs) -> Person:
+        person = self.store.upsert_person(**kwargs)
+        self._sync_person_responsibilities(person.handle)
+        return person
+
+    def upsert_subject(self, **kwargs) -> Subject:
+        return self.store.upsert_subject(**kwargs)
+
+    def get_person(self, handle_or_id: str) -> Person | None:
+        return self.store.get_person(handle_or_id)
+
+    def list_people(self, team: str | None = None) -> list[Person]:
+        return self.store.list_people(team=team)
+
+    def get_person_profile(self, handle_or_id: str) -> PersonProfile | None:
+        return self.store.get_person_profile(handle_or_id)
+
+    def get_org_chart(
+        self,
+        root_handle: str | None = None,
+        team: str | None = None,
+        max_depth: int = 4,
+    ) -> list[OrgChartNode]:
+        return self.store.get_org_chart(root_handle=root_handle, team=team, max_depth=max_depth)
+
+    def list_responsibilities(
+        self,
+        *,
+        status: ResponsibilityStatus | None = None,
+        person_handle: str | None = None,
+        limit: int = 50,
+    ) -> list[Responsibility]:
+        return self.store.list_responsibilities(
+            status=status,
+            person_handle=person_handle,
+            limit=limit,
+        )
+
+    def reindex_all(self, *, ensure_index: bool = True) -> int:
+        """Backfill every responsibility from OrgStore into the active SearchIndex."""
+        if ensure_index:
+            self.search_index.ensure_index()
+        count = 0
+        people = {p.handle: p for p in self.store.list_people()}
+        subjects = {s.id: s for s in self.store.list_subjects()}
+        for resp in self.store.list_responsibilities(limit=10000):
+            person = people.get(resp.person_handle)
+            subject = subjects.get(resp.subject_id)
+            if not person or not subject:
+                continue
+            self.search_index.index_document(
+                SearchDocument.from_entities(
+                    responsibility=resp,
+                    person=person,
+                    subject=subject,
+                )
+            )
+            count += 1
+        return count

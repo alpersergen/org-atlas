@@ -1,0 +1,11 @@
+{
+  "name": "org-atlas",
+  "displayName": "Org Atlas",
+  "version": "0.1.0",
+  "description": "Async org responsibility lookup and agent-contributed ownership mapping via the Org Atlas MCP server.",
+  "suggestedPrompts": [
+    "Who owns or knows about auth-service and how should I reach them async?",
+    "Show me our Platform team org chart with each person's top systems",
+    "Log an inferred responsibility update summarizing what I worked on today"
+  ]
+}

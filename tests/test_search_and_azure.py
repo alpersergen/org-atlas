@@ -1,0 +1,215 @@
+"""Tests for pluggable SearchIndex, Azure providers, and OrgAtlasService sync."""
+
+import json
+
+import httpx
+
+from org_atlas.auth.oidc import AzureEntraAuthProvider
+from org_atlas.config import Settings
+from org_atlas.embeddings.azure_openai import AzureOpenAIEmbeddingProvider
+from org_atlas.embeddings.local import LocalHashEmbeddingProvider
+from org_atlas.models import RelationType, SearchHit, SubjectType
+from org_atlas.registry import list_providers
+from org_atlas.search.azure_ai_search import AzureAISearchIndex
+from org_atlas.search.base import SearchDocument
+from org_atlas.seed import seed_demo_data
+from org_atlas.service import OrgAtlasService
+from org_atlas.storage.sqlite import SQLiteOrgStore
+
+
+def test_new_entry_points_registered():
+    assert "azure_entra" in list_providers("org_atlas.auth")
+    assert "store" in list_providers("org_atlas.search")
+    assert "azure_ai_search" in list_providers("org_atlas.search")
+    assert "azure_openai" in list_providers("org_atlas.embeddings")
+
+
+def test_azure_entra_derives_oidc_endpoints():
+    cfg = Settings(
+        azure_tenant_id="11111111-2222-3333-4444-555555555555",
+        azure_client_id="api://org-atlas",
+    )
+    provider = AzureEntraAuthProvider(cfg)
+    assert provider.settings.oidc_issuer == (
+        "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0"
+    )
+    assert provider.settings.oidc_jwks_url == (
+        "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/discovery/v2.0/keys"
+    )
+    assert provider.settings.oidc_audience == "api://org-atlas"
+
+
+def test_azure_openai_embeddings_rest():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["api_key"] = request.headers.get("api-key")
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"index": 1, "embedding": [0.2, 0.3]},
+                    {"index": 0, "embedding": [0.9, 0.1]},
+                ]
+            },
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    cfg = Settings(
+        azure_openai_endpoint="https://example.openai.azure.com",
+        azure_openai_embedding_deployment="text-embedding-3-small",
+        azure_openai_api_key="test-key",
+        embedding_dimensions=2,
+    )
+    provider = AzureOpenAIEmbeddingProvider(cfg, http_client=client)
+    vectors = provider.embed_batch(["first", "second"])
+
+    assert vectors == [[0.9, 0.1], [0.2, 0.3]]
+    assert captured["api_key"] == "test-key"
+    assert "/deployments/text-embedding-3-small/embeddings" in captured["url"]
+    assert captured["body"]["dimensions"] == 2
+
+
+def test_azure_ai_search_schema_index_and_semantic_query(tmp_path):
+    calls: list[tuple[str, str, dict]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content) if request.content else {}
+        calls.append((request.method, str(request.url), body))
+        if "/docs/search" in str(request.url):
+            return httpx.Response(
+                200,
+                json={
+                    "value": [
+                        {
+                            "id": "res_123",
+                            "@search.score": 4.2,
+                            "@search.rerankerScore": 3.4,
+                            "person_id": "per_1",
+                            "person_handle": "deniz",
+                            "person_name": "Deniz Kaya",
+                            "person_role": "Senior Backend Engineer",
+                            "person_team": "Payments",
+                            "subject_id": "sub_1",
+                            "subject_slug": "billing-webhooks",
+                            "subject_name": "billing-webhooks",
+                            "subject_type": "service",
+                            "subject_aliases": ["payments webhooks"],
+                            "subject_description": "Stripe webhook retries",
+                            "relation": "owns",
+                            "status": "verified",
+                            "confidence": 0.95,
+                            "summary": "Owns webhook retry backoff and DLQ replay.",
+                            "evidence_count": 3,
+                            "updated_at": "2026-12-20T10:00:00+00:00",
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(200, json={"value": []})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    cfg = Settings(
+        sqlite_path=tmp_path / "az.db",
+        azure_search_endpoint="https://my-search.search.windows.net",
+        azure_search_index_name="org-atlas-test",
+        azure_search_api_key="search-key",
+        embedding_dimensions=8,
+    )
+    embedder = LocalHashEmbeddingProvider(dimensions=8)
+    store = SQLiteOrgStore(settings=cfg, embedder=embedder)
+    index = AzureAISearchIndex(cfg, store=store, embedder=embedder, http_client=client)
+
+    index.ensure_index()
+    assert calls[0][0] == "PUT"
+    assert "/indexes/org-atlas-test" in calls[0][1]
+    assert "semantic" in calls[0][2]
+    assert calls[0][2]["fields"][-1]["dimensions"] == 8
+
+    doc = SearchDocument(
+        id="res_123",
+        person_id="per_1",
+        person_handle="deniz",
+        person_name="Deniz Kaya",
+        subject_id="sub_1",
+        subject_slug="billing-webhooks",
+        subject_name="billing-webhooks",
+        subject_type=SubjectType.SERVICE,
+        relation=RelationType.OWNS,
+        status="verified",
+        confidence=0.95,
+        summary="Owns webhook retry backoff.",
+        updated_at="2026-12-20T10:00:00+00:00",
+    )
+    index.index_document(doc)
+    assert calls[1][2]["value"][0]["@search.action"] == "mergeOrUpload"
+    assert len(calls[1][2]["value"][0]["summary_vector"]) == 8
+
+    hits = index.search(
+        "webhook retries",
+        limit=5,
+        subject_type=SubjectType.SERVICE,
+        include_stale=False,
+    )
+    assert len(hits) == 1
+    assert hits[0].person.handle == "deniz"
+    assert hits[0].semantic_score == 3.4
+    search_body = calls[2][2]
+    assert search_body["queryType"] == "semantic"
+    assert search_body["filter"] == "subject_type eq 'service' and status ne 'stale'"
+    assert len(search_body["vectorQueries"][0]["vector"]) == 8
+
+    index.delete_document("res_123")
+    assert calls[3][2]["value"][0]["@search.action"] == "delete"
+    store.close()
+
+
+def test_service_syncs_writes_and_reindexes_external_index(tmp_path):
+    class RecordingIndex:
+        name = "recording"
+
+        def __init__(self) -> None:
+            self.ensured = False
+            self.docs: dict[str, SearchDocument] = {}
+
+        def ensure_index(self) -> None:
+            self.ensured = True
+
+        def index_document(self, doc: SearchDocument) -> None:
+            self.docs[doc.id] = doc
+
+        def delete_document(self, document_id: str) -> None:
+            self.docs.pop(document_id, None)
+
+        def search(self, query, *, limit=10, subject_type=None, include_stale=True) -> list[SearchHit]:
+            return []
+
+    cfg = Settings(sqlite_path=tmp_path / "sync.db")
+    store = SQLiteOrgStore(settings=cfg)
+    seed_demo_data(store)
+    rec = RecordingIndex()
+    svc = OrgAtlasService(store, rec)
+
+    count = svc.reindex_all()
+    assert rec.ensured is True
+    assert count == 4
+    assert len(rec.docs) == 4
+
+    resp, _ = svc.propose_responsibility(
+        person_handle="alex",
+        subject_name="observability-stack",
+        relation=RelationType.OWNS,
+        summary="Owns OpenTelemetry collectors and Grafana dashboards.",
+        created_by="alex",
+    )
+    assert resp.id in rec.docs
+    assert rec.docs[resp.id].status.value == "inferred"
+
+    svc.confirm_responsibility(responsibility_id=resp.id, confirmed_by="maya")
+    assert rec.docs[resp.id].status.value == "verified"
+
+    svc.flag_stale(responsibility_id=resp.id, flagged_by="maya", reason="Handed off")
+    assert rec.docs[resp.id].status.value == "stale"
+    store.close()
