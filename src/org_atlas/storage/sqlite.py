@@ -744,6 +744,10 @@ class SQLiteOrgStore:
                 else:
                     boost = self.settings.evidence_confidence_boost
                     new_conf = min(self.settings.max_inferred_confidence, max(current_conf + boost, confidence or 0.0))
+                # A human-verified summary is only replaced by another verified update
+                new_summary = summary.strip()
+                if existing_status == ResponsibilityStatus.VERIFIED and status != ResponsibilityStatus.VERIFIED:
+                    new_summary = existing["summary"]
 
                 conn.execute(
                     """
@@ -755,7 +759,7 @@ class SQLiteOrgStore:
                         updated_at = ?
                     WHERE id = ?
                     """,
-                    (summary.strip(), new_conf, new_status.value, new_status.value, now, now, resp_id),
+                    (new_summary, new_conf, new_status.value, new_status.value, now, now, resp_id),
                 )
             else:
                 resp_id = f"res_{uuid.uuid4().hex[:12]}"
@@ -901,6 +905,15 @@ class SQLiteOrgStore:
             )
             conn.commit()
             return self._fetch_responsibility(conn, responsibility_id)
+
+    def has_evidence(self, *, source: str, reference_ref: str) -> bool:
+        with self._lock:
+            conn = self._connect()
+            row = conn.execute(
+                "SELECT 1 FROM evidence_log WHERE source = ? AND reference_ref = ? LIMIT 1",
+                (source, reference_ref),
+            ).fetchone()
+            return row is not None
 
     def list_responsibilities(
         self,

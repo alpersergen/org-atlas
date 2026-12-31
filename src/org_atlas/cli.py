@@ -7,7 +7,8 @@ import typer
 import uvicorn
 
 from org_atlas.config import Settings
-from org_atlas.registry import list_providers
+from org_atlas.connectors.sync import run_sync
+from org_atlas.registry import list_providers, load_provider_class
 from org_atlas.seed import seed_demo_data
 from org_atlas.server.app import build_components, create_app
 from org_atlas.service import OrgAtlasService
@@ -89,8 +90,51 @@ def providers() -> None:
         "storage": list_providers("org_atlas.storage"),
         "search": list_providers("org_atlas.search"),
         "embeddings": list_providers("org_atlas.embeddings"),
+        "connectors": list_providers("org_atlas.connectors"),
     }
     typer.echo(json.dumps(payload, indent=2))
+
+
+@app.command()
+def sync(
+    connector: str = typer.Argument(..., help="Connector name, e.g. 'microsoft_graph'."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show changes without writing."),
+    deactivate_missing: bool = typer.Option(
+        False,
+        "--deactivate-missing",
+        help="Deactivate people in the synced email domains that the source no longer returns.",
+    ),
+    verbose: bool = typer.Option(False, "--verbose", "-v", help="Print every change."),
+) -> None:
+    """Pull people and ownership signals from an external system (run on a schedule)."""
+    settings, store, search_index, _, _ = build_components(Settings())
+    try:
+        try:
+            source = load_provider_class("org_atlas.connectors", connector)(settings)
+        except ValueError as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(code=1) from exc
+        report = run_sync(
+            OrgAtlasService(store, search_index),
+            source,
+            dry_run=dry_run,
+            deactivate_missing=deactivate_missing,
+        )
+    finally:
+        store.close()
+    if verbose or dry_run:
+        for line in report.changes:
+            typer.echo(line)
+    prefix = "[dry-run] " if dry_run else ""
+    typer.echo(
+        f"{prefix}{report.connector}: people +{report.people_created} ~{report.people_updated} "
+        f"-{report.people_deactivated} ={report.people_unchanged}; "
+        f"ownership +{report.ownership_proposed} (skipped {report.ownership_skipped} already ingested)"
+    )
+    if report.warnings:
+        typer.echo(f"{len(report.warnings)} identities could not be mapped (set ORG_ATLAS_IDENTITY_MAP):")
+        for line in report.warnings[: None if verbose else 10]:
+            typer.echo(f"  {line}")
 
 
 @app.command()

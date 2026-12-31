@@ -101,6 +101,10 @@ class OrgStore(Protocol):
         reason: str,
     ) -> Responsibility | None: ...
 
+    def has_evidence(self, *, source: str, reference_ref: str) -> bool:
+        """Return True if evidence with this source/reference was already recorded (idempotent syncs)."""
+        ...
+
     def list_responsibilities(
         self,
         *,

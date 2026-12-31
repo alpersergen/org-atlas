@@ -14,6 +14,8 @@ def load_provider_class(group: str, name: str) -> type[Any]:
       - ``org_atlas.auth``
       - ``org_atlas.storage``
       - ``org_atlas.embeddings``
+      - ``org_atlas.search``
+      - ``org_atlas.connectors``
     """
     discovered = entry_points(group=group)
     for ep in discovered:

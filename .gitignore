@@ -11,4 +11,4 @@ data/
 .env
 .pytest_cache/
 HANDOVER.md
-HANDOVER.md
+deploy/azure/*.local.bicepparam

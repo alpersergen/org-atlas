@@ -65,6 +65,15 @@ class AzureAISearchIndex:
         self.api_key = settings.azure_search_api_key
         self.semantic_config = settings.azure_search_semantic_config
         self.use_semantic = settings.azure_search_use_semantic
+        self.integrated_vectorization = settings.azure_search_integrated_vectorization
+        self.vectorizer_name = settings.azure_search_vectorizer_name or "org-atlas-vectorizer"
+        if self.integrated_vectorization and (
+            not settings.azure_openai_endpoint or settings.embedding_provider != "azure_openai"
+        ):
+            raise ValueError(
+                "Integrated vectorization requires ORG_ATLAS_EMBEDDING_PROVIDER=azure_openai and "
+                "ORG_ATLAS_AZURE_OPENAI_ENDPOINT (documents and queries must use the same deployment)."
+            )
         self._client = http_client or httpx.Client(timeout=15.0)
         self._credential: Any = None
 
@@ -136,6 +145,19 @@ class AzureAISearchIndex:
                 ],
             },
         }
+        if self.integrated_vectorization:
+            aoai: dict[str, Any] = {
+                "resourceUri": self.settings.azure_openai_endpoint.rstrip("/"),
+                "deploymentId": self.settings.azure_openai_embedding_deployment,
+                "modelName": self.settings.azure_openai_embedding_model,
+            }
+            if self.settings.azure_openai_api_key:
+                aoai["apiKey"] = self.settings.azure_openai_api_key
+            # Without apiKey the search service's managed identity calls Azure OpenAI
+            schema["vectorSearch"]["vectorizers"] = [
+                {"name": self.vectorizer_name, "kind": "azureOpenAI", "azureOpenAIParameters": aoai}
+            ]
+            schema["vectorSearch"]["profiles"][0]["vectorizer"] = self.vectorizer_name
         if self.semantic_config:
             schema["semantic"] = {
                 "configurations": [
@@ -165,18 +187,32 @@ class AzureAISearchIndex:
         )
         resp.raise_for_status()
 
-    def index_document(self, doc: SearchDocument) -> None:
+    def _to_payload(self, doc: SearchDocument, vector: list[float] | None) -> dict[str, Any]:
         payload_doc = doc.model_dump(mode="json")
-        if self.embedder:
-            payload_doc["summary_vector"] = self.embedder.embed(doc.to_embedding_text())
+        if vector is not None:
+            payload_doc["summary_vector"] = vector
         payload_doc["@search.action"] = "mergeOrUpload"
+        return payload_doc
 
-        resp = self._client.post(
-            self._url(f"/indexes/{self.index_name}/docs/index"),
-            headers=self._auth_headers(),
-            json={"value": [payload_doc]},
-        )
-        resp.raise_for_status()
+    def index_document(self, doc: SearchDocument) -> None:
+        self.index_documents([doc])
+
+    def index_documents(self, docs: list[SearchDocument]) -> None:
+        """Upload documents in ``azure_search_batch_size`` chunks (embedding each chunk in one call)."""
+        size = max(1, self.settings.azure_search_batch_size)
+        for start in range(0, len(docs), size):
+            chunk = docs[start : start + size]
+            vectors: list[list[float] | None] = [None] * len(chunk)
+            if self.embedder:
+                texts = [d.to_embedding_text() for d in chunk]
+                embed_batch = getattr(self.embedder, "embed_batch", None)
+                vectors = embed_batch(texts) if embed_batch else [self.embedder.embed(t) for t in texts]
+            resp = self._client.post(
+                self._url(f"/indexes/{self.index_name}/docs/index"),
+                headers=self._auth_headers(),
+                json={"value": [self._to_payload(d, v) for d, v in zip(chunk, vectors)]},
+            )
+            resp.raise_for_status()
 
     def delete_document(self, document_id: str) -> None:
         resp = self._client.post(
@@ -222,7 +258,12 @@ class AzureAISearchIndex:
             body["queryType"] = "semantic"
             body["semanticConfiguration"] = self.semantic_config
 
-        if self.embedder and query.strip():
+        if self.integrated_vectorization and query.strip():
+            # Azure AI Search embeds the query server-side with the index vectorizer
+            body["vectorQueries"] = [
+                {"kind": "text", "text": query, "fields": "summary_vector", "k": max(limit, 10)}
+            ]
+        elif self.embedder and query.strip():
             body["vectorQueries"] = [
                 {
                     "kind": "vector",
@@ -232,11 +273,17 @@ class AzureAISearchIndex:
                 }
             ]
 
-        resp = self._client.post(
-            self._url(f"/indexes/{self.index_name}/docs/search"),
-            headers=self._auth_headers(),
-            json=body,
-        )
+        url = self._url(f"/indexes/{self.index_name}/docs/search")
+        resp = self._client.post(url, headers=self._auth_headers(), json=body)
+        if (
+            resp.status_code == 400
+            and body.get("queryType") == "semantic"
+            and self.settings.azure_search_semantic_fallback
+        ):
+            # Semantic ranker disabled on this service/tier: retry as plain hybrid search
+            body.pop("queryType")
+            body.pop("semanticConfiguration", None)
+            resp = self._client.post(url, headers=self._auth_headers(), json=body)
         resp.raise_for_status()
         data = resp.json()
 

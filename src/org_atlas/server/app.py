@@ -27,6 +27,7 @@ from org_atlas.search.base import SearchIndex
 from org_atlas.server.tools import register_tools
 from org_atlas.service import OrgAtlasService
 from org_atlas.storage.base import OrgStore
+from org_atlas.telemetry import configure_telemetry, record_auth_failure
 
 
 def build_components(
@@ -77,6 +78,7 @@ def create_app(
         embedder=embedder,
     )
     service = OrgAtlasService(resolved_store, resolved_search)
+    configure_telemetry(cfg)
 
     mcp = MCPServer(
         name="org-atlas",
@@ -134,6 +136,8 @@ def create_app(
         try:
             principal = resolved_auth.authenticate(request.headers)
         except AuthenticationError as exc:
+            reason = "missing" if not request.headers.get("authorization") else "invalid"
+            record_auth_failure(resolved_auth.name, reason)
             return JSONResponse(status_code=401, content={"detail": str(exc)})
 
         token = set_current_principal(principal)

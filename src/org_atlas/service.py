@@ -16,6 +16,7 @@ from org_atlas.models import (
 )
 from org_atlas.search.base import SearchDocument, SearchIndex
 from org_atlas.storage.base import OrgStore
+from org_atlas.telemetry import record_index_error
 
 
 class OrgAtlasService:
@@ -36,7 +37,11 @@ class OrgAtlasService:
             person=person,
             subject=subject,
         )
-        self.search_index.index_document(doc)
+        try:
+            self.search_index.index_document(doc)
+        except Exception:
+            record_index_error(getattr(self.search_index, "name", "unknown"), "index_document")
+            raise
 
     def _sync_person_responsibilities(self, handle: str) -> None:
         for resp in self.store.list_responsibilities(person_handle=handle, limit=500):
@@ -122,6 +127,9 @@ class OrgAtlasService:
             self._sync_responsibility(updated)
         return updated
 
+    def has_evidence(self, *, source: str, reference_ref: str) -> bool:
+        return self.store.has_evidence(source=source, reference_ref=reference_ref)
+
     def upsert_person(self, **kwargs) -> Person:
         person = self.store.upsert_person(**kwargs)
         self._sync_person_responsibilities(person.handle)
@@ -164,20 +172,25 @@ class OrgAtlasService:
         """Backfill every responsibility from OrgStore into the active SearchIndex."""
         if ensure_index:
             self.search_index.ensure_index()
-        count = 0
         people = {p.handle: p for p in self.store.list_people()}
         subjects = {s.id: s for s in self.store.list_subjects()}
+        docs: list[SearchDocument] = []
         for resp in self.store.list_responsibilities(limit=10000):
             person = people.get(resp.person_handle)
             subject = subjects.get(resp.subject_id)
             if not person or not subject:
                 continue
-            self.search_index.index_document(
+            docs.append(
                 SearchDocument.from_entities(
                     responsibility=resp,
                     person=person,
                     subject=subject,
                 )
             )
-            count += 1
-        return count
+        batch = getattr(self.search_index, "index_documents", None)
+        if batch:
+            batch(docs)
+        else:
+            for doc in docs:
+                self.search_index.index_document(doc)
+        return len(docs)

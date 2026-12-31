@@ -10,6 +10,7 @@ from org_atlas.context import get_current_principal
 from org_atlas.models import RelationType, ResponsibilityStatus, SubjectType
 from org_atlas.service import OrgAtlasService
 from org_atlas.storage.base import OrgStore
+from org_atlas.telemetry import instrument_tool
 
 
 def _safe_subject_type(value: str) -> SubjectType:
@@ -29,7 +30,10 @@ def _safe_relation(value: str) -> RelationType:
 def register_tools(mcp: MCPServer, store: OrgAtlasService | OrgStore) -> None:
     """Register all Org Atlas lookup and async contribution tools on an MCPServer."""
 
-    @mcp.tool()
+    def tool(fn):
+        return mcp.tool()(instrument_tool(fn))
+
+    @tool
     def who_owns(
         query: str,
         limit: int = 8,
@@ -95,7 +99,7 @@ def register_tools(mcp: MCPServer, store: OrgAtlasService | OrgStore) -> None:
             ],
         }
 
-    @mcp.tool()
+    @tool
     def get_org_chart(
         root_handle: str | None = None,
         team: str | None = None,
@@ -122,7 +126,7 @@ def register_tools(mcp: MCPServer, store: OrgAtlasService | OrgStore) -> None:
 
         return {"roots": [serialize(n) for n in nodes]}
 
-    @mcp.tool()
+    @tool
     def get_person_profile(handle: str) -> dict[str, Any]:
         """Return a teammate's profile, manager, direct reports, and responsibilities."""
         profile = store.get_person_profile(handle)
@@ -156,7 +160,7 @@ def register_tools(mcp: MCPServer, store: OrgAtlasService | OrgStore) -> None:
             "recent_evidence": [e.model_dump(mode="json") for e in profile.recent_evidence],
         }
 
-    @mcp.tool()
+    @tool
     def propose_responsibility(
         subject_name: str,
         summary: str,
@@ -195,7 +199,7 @@ def register_tools(mcp: MCPServer, store: OrgAtlasService | OrgStore) -> None:
             "evidence_count": resp.evidence_count,
         }
 
-    @mcp.tool()
+    @tool
     def confirm_responsibility(
         responsibility_id: str,
         summary: str | None = None,
@@ -219,7 +223,7 @@ def register_tools(mcp: MCPServer, store: OrgAtlasService | OrgStore) -> None:
             "summary": updated.summary,
         }
 
-    @mcp.tool()
+    @tool
     def flag_stale(responsibility_id: str, reason: str) -> dict[str, Any]:
         """Flag an ownership or knowledge entry as outdated (does not delete history)."""
         principal = get_current_principal()
@@ -237,7 +241,7 @@ def register_tools(mcp: MCPServer, store: OrgAtlasService | OrgStore) -> None:
             "confidence": round(updated.confidence, 2),
         }
 
-    @mcp.tool()
+    @tool
     def update_my_profile(
         name: str | None = None,
         role: str | None = None,
@@ -261,7 +265,7 @@ def register_tools(mcp: MCPServer, store: OrgAtlasService | OrgStore) -> None:
         )
         return person.model_dump(mode="json")
 
-    @mcp.tool()
+    @tool
     def list_pending_inferred(limit: int = 20) -> dict[str, Any]:
         """List inferred responsibility entries awaiting human verification."""
         items = store.list_responsibilities(

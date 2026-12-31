@@ -41,6 +41,7 @@ from org_atlas.models import (
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 _SCHEMA_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+_AZURE_POSTGRES_SCOPE = "https://ossrdbms-aad.database.windows.net/.default"
 
 _RELATION_WEIGHTS: dict[RelationType, float] = {
     RelationType.OWNS: 1.25,
@@ -88,8 +89,10 @@ class PostgresOrgStore:
         embedder: EmbeddingProvider | None = None,
         *,
         conn: Any = None,
+        credential: Any = None,
     ) -> None:
         self.settings = settings or Settings()
+        self._credential: Any = credential
         self.dsn = dsn or self.settings.postgres_dsn
         schema = self.settings.postgres_schema or "public"
         if not _SCHEMA_NAME_RE.match(schema):
@@ -106,6 +109,9 @@ class PostgresOrgStore:
         self.initialize()
 
     def _connect(self) -> Any:
+        if self._conn is not None and self._owns_conn and getattr(self._conn, "closed", False):
+            # Dropped connection: reconnect (and fetch a fresh Entra token if enabled)
+            self._conn = None
         if self._conn is None:
             try:
                 import psycopg
@@ -114,9 +120,33 @@ class PostgresOrgStore:
                 raise RuntimeError(
                     'Postgres backend requires optional dependency: pip install "org-atlas[postgres]"'
                 ) from exc
-            self._conn = psycopg.connect(self.dsn, row_factory=dict_row, autocommit=False)
+            self._conn = psycopg.connect(
+                self.dsn, row_factory=dict_row, autocommit=False, **self._connect_kwargs()
+            )
             self._owns_conn = True
         return self._conn
+
+    def _connect_kwargs(self) -> dict[str, Any]:
+        """Extra libpq parameters: TLS mode and passwordless Entra ID token auth."""
+        kwargs: dict[str, Any] = {}
+        sslmode = self.settings.postgres_sslmode
+        if self.settings.postgres_use_entra_auth:
+            kwargs["password"] = self._entra_token()
+            sslmode = sslmode or "require"
+        if sslmode:
+            kwargs["sslmode"] = sslmode
+        return kwargs
+
+    def _entra_token(self) -> str:
+        if self._credential is None:
+            try:
+                from azure.identity import DefaultAzureCredential
+            except ImportError as exc:
+                raise RuntimeError(
+                    "Entra ID Postgres auth requires: pip install \"org-atlas[postgres,azure]\""
+                ) from exc
+            self._credential = DefaultAzureCredential()
+        return self._credential.get_token(_AZURE_POSTGRES_SCOPE).token
 
     def _exec_ddl(self, conn: Any) -> None:
         dims = max(1, int(self.embedder.dimensions))
@@ -720,6 +750,10 @@ class PostgresOrgStore:
                             self.settings.max_inferred_confidence,
                             max(current_conf + self.settings.evidence_confidence_boost, confidence or 0.0),
                         )
+                    # A human-verified summary is only replaced by another verified update
+                    new_summary = summary.strip()
+                    if existing_status == ResponsibilityStatus.VERIFIED and status != ResponsibilityStatus.VERIFIED:
+                        new_summary = existing["summary"]
                     cur.execute(
                         """
                         UPDATE responsibilities
@@ -730,7 +764,7 @@ class PostgresOrgStore:
                             updated_at = %s
                         WHERE id = %s
                         """,
-                        (summary.strip(), new_conf, new_status.value, new_status.value, now, now, resp_id),
+                        (new_summary, new_conf, new_status.value, new_status.value, now, now, resp_id),
                     )
                 else:
                     resp_id = f"res_{uuid.uuid4().hex[:12]}"
@@ -880,6 +914,17 @@ class PostgresOrgStore:
                 updated = self._fetch_responsibility(cur, responsibility_id)
             conn.commit()
             return updated
+
+    def has_evidence(self, *, source: str, reference_ref: str) -> bool:
+        with self._lock:
+            conn = self._connect()
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT 1 FROM evidence_log WHERE source = %s AND reference_ref = %s LIMIT 1",
+                    (source, reference_ref),
+                )
+                row = cur.fetchone()
+            return row is not None
 
     def list_responsibilities(
         self,
