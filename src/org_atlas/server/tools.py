@@ -79,6 +79,7 @@ def register_tools(mcp: MCPServer, store: OrgAtlasService | OrgStore) -> None:
                         "confidence": round(h.responsibility.confidence, 2),
                         "summary": h.responsibility.summary,
                         "evidence_count": h.responsibility.evidence_count,
+                        "latest_source": h.responsibility.latest_source,
                         "last_verified_at": (
                             h.responsibility.last_verified_at.isoformat()
                             if h.responsibility.last_verified_at
@@ -154,6 +155,7 @@ def register_tools(mcp: MCPServer, store: OrgAtlasService | OrgStore) -> None:
                     "confidence": round(r.confidence, 2),
                     "summary": r.summary,
                     "evidence_count": r.evidence_count,
+                    "latest_source": r.latest_source,
                 }
                 for r in profile.responsibilities
             ],
@@ -168,14 +170,17 @@ def register_tools(mcp: MCPServer, store: OrgAtlasService | OrgStore) -> None:
         subject_type: str = "domain",
         reference_ref: str | None = None,
         person_handle: str | None = None,
+        source: str = "agent_update",
     ) -> dict[str, Any]:
         """Record an inferred responsibility update from recent work.
 
         Defaults to the authenticated caller's handle and status='inferred'.
+        Use `source` to tag how it was captured (e.g. 'agent_update', 'agent_pre_push').
         Never include secrets, tokens, or raw source code in `summary`.
         """
         principal = get_current_principal()
         target_handle = (person_handle or principal.handle).strip().lower().lstrip("@")
+        clean_source = (source or "agent_update").strip()[:80] or "agent_update"
         resp, evidence = store.propose_responsibility(
             person_handle=target_handle,
             person_name=principal.display_name if target_handle == principal.handle else None,
@@ -183,7 +188,7 @@ def register_tools(mcp: MCPServer, store: OrgAtlasService | OrgStore) -> None:
             subject_type=_safe_subject_type(subject_type),
             relation=_safe_relation(relation),
             summary=summary,
-            source="agent_update",
+            source=clean_source,
             reference_ref=reference_ref,
             created_by=principal.handle,
             status=ResponsibilityStatus.INFERRED,
@@ -195,6 +200,7 @@ def register_tools(mcp: MCPServer, store: OrgAtlasService | OrgStore) -> None:
             "relation": resp.relation.value,
             "status": resp.status.value,
             "confidence": round(resp.confidence, 2),
+            "source": evidence.source,
             "evidence_id": evidence.id,
             "evidence_count": resp.evidence_count,
         }
@@ -284,6 +290,7 @@ def register_tools(mcp: MCPServer, store: OrgAtlasService | OrgStore) -> None:
                     "confidence": round(r.confidence, 2),
                     "summary": r.summary,
                     "evidence_count": r.evidence_count,
+                    "latest_source": r.latest_source,
                     "updated_at": r.updated_at.isoformat(),
                 }
                 for r in items

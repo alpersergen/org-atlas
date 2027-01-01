@@ -39,6 +39,21 @@ def test_azure_entra_derives_oidc_endpoints():
     assert provider.settings.oidc_audience == "api://org-atlas"
 
 
+def test_azure_entra_honors_custom_login_host():
+    cfg = Settings(
+        azure_tenant_id="11111111-2222-3333-4444-555555555555",
+        azure_client_id="api://org-atlas",
+        azure_login_host="https://login.microsoftonline.us/",
+    )
+    provider = AzureEntraAuthProvider(cfg)
+    assert provider.settings.oidc_issuer == (
+        "https://login.microsoftonline.us/11111111-2222-3333-4444-555555555555/v2.0"
+    )
+    assert provider.settings.oidc_jwks_url == (
+        "https://login.microsoftonline.us/11111111-2222-3333-4444-555555555555/discovery/v2.0/keys"
+    )
+
+
 def test_azure_openai_embeddings_rest():
     captured = {}
 
@@ -70,6 +85,49 @@ def test_azure_openai_embeddings_rest():
     assert captured["api_key"] == "test-key"
     assert "/deployments/text-embedding-3-small/embeddings" in captured["url"]
     assert captured["body"]["dimensions"] == 2
+
+
+def test_azure_openai_settings_v1_no_dimensions_batching_and_retries():
+    calls: list[tuple[str, dict]] = []
+    attempts = {"count": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        calls.append((str(request.url), body))
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            return httpx.Response(429, headers={"Retry-After": "0"})
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"index": i, "embedding": [float(len(t)), float(i)]}
+                    for i, t in enumerate(body["input"])
+                ]
+            },
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    cfg = Settings(
+        azure_openai_endpoint="https://example.openai.azure.com/",
+        azure_openai_embedding_deployment="text-embedding-ada-002",
+        azure_openai_api_key="test-key",
+        azure_openai_send_dimensions=False,
+        azure_openai_use_v1_endpoint=True,
+        azure_openai_batch_size=2,
+        azure_openai_max_retries=2,
+        embedding_dimensions=1536,
+    )
+    provider = AzureOpenAIEmbeddingProvider(cfg, http_client=client)
+    vectors = provider.embed_batch(["a", "bb", "ccc", "dddd", "eeeee"])
+
+    # 5 inputs with batch_size=2 -> 3 batches, plus 1 retry on the first batch
+    assert len(calls) == 4
+    assert vectors == [[1.0, 0.0], [2.0, 1.0], [3.0, 0.0], [4.0, 1.0], [5.0, 0.0]]
+    for url, body in calls:
+        assert url == "https://example.openai.azure.com/openai/v1/embeddings"
+        assert body["model"] == "text-embedding-ada-002"
+        assert "dimensions" not in body
 
 
 def test_azure_ai_search_schema_index_and_semantic_query(tmp_path):

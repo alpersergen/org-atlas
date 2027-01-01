@@ -1,0 +1,17 @@
+- id: org-atlas-pre-commit
+  name: Org Atlas pre-commit update
+  description: Record an inferred Org Atlas responsibility update labeled git_hook:pre_commit (fail-open).
+  entry: org-atlas hook submit --staged --label git_hook:pre_commit
+  language: system
+  stages: [pre-commit]
+  pass_filenames: false
+  always_run: true
+
+- id: org-atlas-pre-push
+  name: Org Atlas pre-push update
+  description: Record an inferred Org Atlas responsibility update labeled git_hook:pre_push (fail-open).
+  entry: org-atlas hook submit --label git_hook:pre_push
+  language: system
+  stages: [pre-push]
+  pass_filenames: false
+  always_run: true

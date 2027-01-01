@@ -2,7 +2,7 @@
 
 from org_atlas.config import Settings
 from org_atlas.models import RelationType, ResponsibilityStatus, SubjectType
-from org_atlas.seed import seed_demo_data
+from org_atlas.seed import seed_demo_data, seed_large_demo_org
 from org_atlas.storage.sqlite import SQLiteOrgStore
 
 
@@ -125,4 +125,33 @@ def test_token_lifecycle(tmp_path):
     assert store.verify_token("oa_wrong") is None
     assert store.revoke_token(record.id) is True
     assert store.verify_token(raw) is None
+    store.close()
+
+
+def test_seed_large_demo_org(tmp_path):
+    store = _make_store(tmp_path)
+    summary = seed_large_demo_org(store, count=50)
+    assert summary["people"] == 50
+    assert summary["subjects"] == 24
+
+    people = store.list_people()
+    assert len(people) == 50
+    teams = {p.team for p in people if p.team}
+    assert len(teams) == 8
+    handles = {p.handle for p in people}
+    assert {"maya", "alex", "deniz", "sam"}.issubset(handles)
+
+    roots = store.get_org_chart(max_depth=6)
+    assert len(roots) == 1
+    assert roots[0].person.handle == "maya"
+
+    resps = store.list_responsibilities(limit=500)
+    statuses = {r.status for r in resps}
+    assert statuses == {
+        ResponsibilityStatus.VERIFIED,
+        ResponsibilityStatus.INFERRED,
+        ResponsibilityStatus.STALE,
+    }
+    sources = {r.latest_source for r in resps if r.latest_source}
+    assert {"manual", "ci:pr_merge", "git_hook:pre_commit", "agent_pre_push"}.issubset(sources)
     store.close()

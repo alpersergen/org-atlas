@@ -10,6 +10,8 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
+from pydantic import BaseModel, Field
+from starlette.routing import Route
 
 from org_atlas import __version__
 from org_atlas.auth.base import AuthenticationError, AuthProvider
@@ -28,6 +30,36 @@ from org_atlas.server.tools import register_tools
 from org_atlas.service import OrgAtlasService
 from org_atlas.storage.base import OrgStore
 from org_atlas.telemetry import configure_telemetry, record_auth_failure
+
+
+class ProposeResponsibilityRequest(BaseModel):
+    """Payload for proposing an inferred responsibility from CI/CD or git hooks."""
+
+    subject_name: str = Field(..., min_length=1, max_length=200)
+    summary: str = Field(..., min_length=1, max_length=1000)
+    relation: RelationType = RelationType.MAINTAINS
+    subject_type: SubjectType = SubjectType.REPO
+    person_handle: str | None = None
+    person_name: str | None = None
+    source: str = Field(default="ci:pr_merge", min_length=1, max_length=80)
+    reference_ref: str | None = Field(default=None, max_length=300)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    deduplicate: bool = True
+
+
+class PrMergeRequest(BaseModel):
+    """Batch payload sent by a CI/CD pipeline when a pull request is merged."""
+
+    repo: str = Field(..., min_length=1, max_length=200)
+    pr_number: int | str
+    title: str = Field(..., min_length=1, max_length=300)
+    author_handle: str = Field(..., min_length=1, max_length=200)
+    author_name: str | None = None
+    reviewer_handles: list[str] = Field(default_factory=list)
+    summary: str | None = Field(default=None, max_length=1000)
+    subject_type: SubjectType = SubjectType.REPO
+    source: str = Field(default="ci:pr_merge", min_length=1, max_length=80)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
 def build_components(
@@ -100,18 +132,23 @@ def create_app(
         )
 
     mcp_app = mcp.streamable_http_app(
-        streamable_http_path="/",
+        streamable_http_path="/mcp",
         stateless_http=stateless_mcp,
         json_response=True,
         transport_security=transport_security,
         host=cfg.host,
     )
+    mcp_route = next((r for r in mcp_app.routes if getattr(r, "path", None) == "/mcp"), None)
+    if mcp_route is not None:
+        mcp_app.router.routes.append(Route("/mcp/", endpoint=mcp_route.endpoint))
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        async with mcp.session_manager.run():
-            yield
-        resolved_store.close()
+        try:
+            async with mcp.session_manager.run():
+                yield
+        finally:
+            resolved_store.close()
 
     app = FastAPI(
         title="Org Atlas",
@@ -182,6 +219,111 @@ def create_app(
     def get_me(principal: Principal = Depends(current_user)) -> dict:
         return principal.model_dump(mode="json")
 
+    @app.get("/api/stats")
+    def api_stats() -> dict:
+        people = resolved_store.list_people()
+        subjects = resolved_store.list_subjects()
+        responsibilities = resolved_store.list_responsibilities(limit=5000)
+
+        team_counts: dict[str, int] = {}
+        for p in people:
+            if p.team:
+                team_counts[p.team] = team_counts.get(p.team, 0) + 1
+        teams = [
+            {"name": name, "count": count}
+            for name, count in sorted(team_counts.items(), key=lambda kv: (-kv[1], kv[0].lower()))
+        ]
+
+        subject_types: dict[str, int] = {}
+        for s in subjects:
+            key = s.type.value
+            subject_types[key] = subject_types.get(key, 0) + 1
+
+        verified = sum(1 for r in responsibilities if r.status == ResponsibilityStatus.VERIFIED)
+        inferred = sum(1 for r in responsibilities if r.status == ResponsibilityStatus.INFERRED)
+        stale = sum(1 for r in responsibilities if r.status == ResponsibilityStatus.STALE)
+
+        sources: dict[str, int] = {}
+        for r in responsibilities:
+            if r.latest_source:
+                sources[r.latest_source] = sources.get(r.latest_source, 0) + 1
+
+        return {
+            "people_count": len(people),
+            "subjects_count": len(subjects),
+            "teams": teams,
+            "subject_types": subject_types,
+            "responsibilities": {
+                "total": len(responsibilities),
+                "verified": verified,
+                "inferred": inferred,
+                "stale": stale,
+            },
+            "sources": dict(sorted(sources.items(), key=lambda kv: (-kv[1], kv[0]))),
+        }
+
+    @app.get("/api/subjects")
+    def api_list_subjects(
+        type: SubjectType | None = None,
+        q: str | None = None,
+    ) -> dict:
+        subjects = resolved_store.list_subjects()
+        responsibilities = resolved_store.list_responsibilities(limit=5000)
+
+        by_subject: dict[str, list] = {}
+        for r in responsibilities:
+            by_subject.setdefault(r.subject_id, []).append(r)
+
+        status_rank = {
+            ResponsibilityStatus.VERIFIED: 0,
+            ResponsibilityStatus.INFERRED: 1,
+            ResponsibilityStatus.STALE: 2,
+        }
+        needle = (q or "").strip().lower()
+        items: list[dict] = []
+        for s in subjects:
+            if type is not None and s.type != type:
+                continue
+            if needle:
+                haystack = " ".join([s.name, s.slug, s.description, *s.aliases]).lower()
+                if needle not in haystack:
+                    continue
+            edges = by_subject.get(s.id, [])
+            edges_sorted = sorted(
+                edges,
+                key=lambda r: (status_rank.get(r.status, 3), -r.confidence, r.person_name.lower()),
+            )
+            verified_count = sum(1 for r in edges if r.status == ResponsibilityStatus.VERIFIED)
+            inferred_count = sum(1 for r in edges if r.status == ResponsibilityStatus.INFERRED)
+            stale_count = sum(1 for r in edges if r.status == ResponsibilityStatus.STALE)
+            items.append(
+                {
+                    "id": s.id,
+                    "slug": s.slug,
+                    "name": s.name,
+                    "type": s.type.value,
+                    "description": s.description,
+                    "aliases": s.aliases,
+                    "owner_count": verified_count + inferred_count,
+                    "verified_count": verified_count,
+                    "inferred_count": inferred_count,
+                    "stale_count": stale_count,
+                    "owners": [
+                        {
+                            "person_handle": r.person_handle,
+                            "person_name": r.person_name,
+                            "relation": r.relation.value,
+                            "status": r.status.value,
+                            "confidence": round(r.confidence, 2),
+                            "latest_source": r.latest_source,
+                        }
+                        for r in edges_sorted[:5]
+                    ],
+                }
+            )
+
+        return {"count": len(items), "subjects": items}
+
     @app.get("/api/search")
     def api_search(
         q: str = Query(..., description="Topic, service, or responsibility query"),
@@ -231,6 +373,129 @@ def create_app(
         )
         return {"count": len(items), "items": [i.model_dump(mode="json") for i in items]}
 
+    @app.post("/api/responsibilities")
+    def api_propose_responsibility(
+        body: ProposeResponsibilityRequest,
+        principal: Principal = Depends(current_user),
+    ) -> JSONResponse:
+        source = body.source.strip() or "ci:pr_merge"
+        if (
+            body.deduplicate
+            and body.reference_ref
+            and service.has_evidence(source=source, reference_ref=body.reference_ref)
+        ):
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "deduplicated": True,
+                    "source": source,
+                    "reference_ref": body.reference_ref,
+                },
+            )
+        target_handle = (body.person_handle or principal.handle).strip().lower().lstrip("@")
+        target_name = body.person_name or (
+            principal.display_name if target_handle == principal.handle else None
+        )
+        resp, ev = service.propose_responsibility(
+            person_handle=target_handle,
+            person_name=target_name,
+            subject_name=body.subject_name,
+            subject_type=body.subject_type,
+            relation=body.relation,
+            summary=body.summary,
+            source=source,
+            reference_ref=body.reference_ref,
+            created_by=principal.handle,
+            status=ResponsibilityStatus.INFERRED,
+            confidence=body.confidence,
+        )
+        return JSONResponse(
+            status_code=201,
+            content={
+                "deduplicated": False,
+                "responsibility": resp.model_dump(mode="json"),
+                "evidence": ev.model_dump(mode="json"),
+            },
+        )
+
+    @app.post("/api/responsibilities/pr-merge")
+    def api_pr_merge(
+        body: PrMergeRequest,
+        principal: Principal = Depends(current_user),
+    ) -> dict:
+        source = body.source.strip() or "ci:pr_merge"
+        author = body.author_handle.strip().lower().lstrip("@")
+        recorded: list[dict] = []
+        skipped: list[dict] = []
+
+        author_ref = f"pr:{body.repo}#{body.pr_number}:author"
+        if service.has_evidence(source=source, reference_ref=author_ref):
+            skipped.append({"person_handle": author, "relation": "maintains", "reference_ref": author_ref})
+        else:
+            author_summary = body.summary or f"Merged PR #{body.pr_number}: {body.title[:160]}"
+            resp, ev = service.propose_responsibility(
+                person_handle=author,
+                person_name=body.author_name,
+                subject_name=body.repo,
+                subject_type=body.subject_type,
+                relation=RelationType.MAINTAINS,
+                summary=author_summary,
+                source=source,
+                reference_ref=author_ref,
+                created_by=principal.handle,
+                status=ResponsibilityStatus.INFERRED,
+                confidence=body.confidence,
+            )
+            recorded.append(
+                {
+                    "person_handle": resp.person_handle,
+                    "relation": resp.relation.value,
+                    "responsibility_id": resp.id,
+                    "evidence_id": ev.id,
+                    "reference_ref": author_ref,
+                }
+            )
+
+        seen_reviewers: set[str] = set()
+        for raw_reviewer in body.reviewer_handles:
+            reviewer = raw_reviewer.strip().lower().lstrip("@")
+            if not reviewer or reviewer == author or reviewer in seen_reviewers:
+                continue
+            seen_reviewers.add(reviewer)
+            review_ref = f"pr:{body.repo}#{body.pr_number}:review:{reviewer}"
+            if service.has_evidence(source=source, reference_ref=review_ref):
+                skipped.append({"person_handle": reviewer, "relation": "reviews", "reference_ref": review_ref})
+                continue
+            resp, ev = service.propose_responsibility(
+                person_handle=reviewer,
+                subject_name=body.repo,
+                subject_type=body.subject_type,
+                relation=RelationType.REVIEWS,
+                summary=f"Reviewed merged PR #{body.pr_number}: {body.title[:160]}",
+                source=source,
+                reference_ref=review_ref,
+                created_by=principal.handle,
+                status=ResponsibilityStatus.INFERRED,
+                confidence=body.confidence,
+            )
+            recorded.append(
+                {
+                    "person_handle": resp.person_handle,
+                    "relation": resp.relation.value,
+                    "responsibility_id": resp.id,
+                    "evidence_id": ev.id,
+                    "reference_ref": review_ref,
+                }
+            )
+
+        return {
+            "repo": body.repo,
+            "pr_number": str(body.pr_number),
+            "source": source,
+            "recorded": recorded,
+            "skipped": skipped,
+        }
+
     @app.post("/api/responsibilities/{responsibility_id}/confirm")
     def api_confirm_responsibility(
         responsibility_id: str,
@@ -263,6 +528,6 @@ def create_app(
             raise HTTPException(status_code=404, detail="Responsibility not found")
         return updated.model_dump(mode="json")
 
-    # Mount MCP Streamable HTTP endpoint at /mcp
-    app.mount("/mcp", mcp_app)
+    # Mount MCP Streamable HTTP endpoint at /mcp (and /mcp/ without redirect)
+    app.mount("/", mcp_app)
     return app

@@ -1,0 +1,29 @@
+{
+  "org-atlas-pre-push-summary": {
+    "enabled": false,
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python scripts/agent_pre_push_hook.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": ".*propose_responsibility.*|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python scripts/agent_pre_push_hook.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

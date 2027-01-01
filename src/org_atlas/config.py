@@ -35,6 +35,8 @@ class Settings(BaseSettings):
 
     host: str = "127.0.0.1"
     port: int = 8765
+    # Seconds to wait for open connections (e.g. MCP SSE / keep-alive) to close on shutdown.
+    graceful_shutdown_timeout: int = 3
     # Optional comma-separated hosts allowed by MCP DNS rebinding protection
     # (e.g. "org-atlas.internal,org-atlas.company.com").
     allowed_hosts: StrList = Field(default_factory=list)

@@ -124,6 +124,10 @@ class PostgresOrgStore:
                 self.dsn, row_factory=dict_row, autocommit=False, **self._connect_kwargs()
             )
             self._owns_conn = True
+            if self.schema != "public":
+                with self._conn.cursor() as cur:
+                    cur.execute(f"SET search_path TO {self.schema}, public")
+                self._conn.commit()
         return self._conn
 
     def _connect_kwargs(self) -> dict[str, Any]:
@@ -318,6 +322,7 @@ class PostgresOrgStore:
             confidence=float(row["confidence"]),
             status=ResponsibilityStatus(row["status"]),
             evidence_count=int(row.get("evidence_count") or 0),
+            latest_source=row.get("latest_source"),
             last_verified_at=_ensure_utc(row.get("last_verified_at")),
             created_at=_ensure_utc(row.get("created_at")) or utc_now(),
             updated_at=_ensure_utc(row.get("updated_at")) or utc_now(),
@@ -373,7 +378,8 @@ class PostgresOrgStore:
             SELECT r.*,
                    p.handle AS person_handle, p.name AS person_name,
                    s.slug AS subject_slug, s.name AS subject_name, s.type AS subject_type,
-                   (SELECT COUNT(*) FROM evidence_log e WHERE e.responsibility_id = r.id) AS evidence_count
+                   (SELECT COUNT(*) FROM evidence_log e WHERE e.responsibility_id = r.id) AS evidence_count,
+                   (SELECT e.source FROM evidence_log e WHERE e.responsibility_id = r.id ORDER BY e.created_at DESC LIMIT 1) AS latest_source
             FROM responsibilities r
             JOIN people p ON p.id = r.person_id
             JOIN subjects s ON s.id = r.subject_id
@@ -951,7 +957,8 @@ class PostgresOrgStore:
                     SELECT r.*,
                            p.handle AS person_handle, p.name AS person_name,
                            s.slug AS subject_slug, s.name AS subject_name, s.type AS subject_type,
-                           (SELECT COUNT(*) FROM evidence_log e WHERE e.responsibility_id = r.id) AS evidence_count
+                           (SELECT COUNT(*) FROM evidence_log e WHERE e.responsibility_id = r.id) AS evidence_count,
+                           (SELECT e.source FROM evidence_log e WHERE e.responsibility_id = r.id ORDER BY e.created_at DESC LIMIT 1) AS latest_source
                     FROM responsibilities r
                     JOIN people p ON p.id = r.person_id
                     JOIN subjects s ON s.id = r.subject_id
@@ -1003,6 +1010,7 @@ class PostgresOrgStore:
                            s.aliases_json AS s_aliases_json, s.created_at AS s_created_at,
                            s.updated_at AS s_updated_at,
                            (SELECT COUNT(*) FROM evidence_log e WHERE e.responsibility_id = r.id) AS evidence_count,
+                           (SELECT e.source FROM evidence_log e WHERE e.responsibility_id = r.id ORDER BY e.created_at DESC LIMIT 1) AS latest_source,
                            ts_rank_cd(r.search_tsv, plainto_tsquery('english', %s)) AS kw_rank,
                            GREATEST(0.0, 1.0 - (r.embedding <=> %s::vector)) AS sem_score
                     FROM responsibilities r

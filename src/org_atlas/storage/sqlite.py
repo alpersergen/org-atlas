@@ -259,6 +259,7 @@ class SQLiteOrgStore:
             confidence=float(row["confidence"]),
             status=ResponsibilityStatus(row["status"]),
             evidence_count=int(row["evidence_count"]),
+            latest_source=row["latest_source"] if "latest_source" in row.keys() else None,
             last_verified_at=_parse_dt(row["last_verified_at"]),
             created_at=_parse_dt(row["created_at"]) or utc_now(),
             updated_at=_parse_dt(row["updated_at"]) or utc_now(),
@@ -339,7 +340,8 @@ class SQLiteOrgStore:
                    s.slug AS subject_slug,
                    s.name AS subject_name,
                    s.type AS subject_type,
-                   (SELECT COUNT(*) FROM evidence_log e WHERE e.responsibility_id = r.id) AS evidence_count
+                   (SELECT COUNT(*) FROM evidence_log e WHERE e.responsibility_id = r.id) AS evidence_count,
+                   (SELECT e.source FROM evidence_log e WHERE e.responsibility_id = r.id ORDER BY e.created_at DESC LIMIT 1) AS latest_source
             FROM responsibilities r
             JOIN people p ON p.id = r.person_id
             JOIN subjects s ON s.id = r.subject_id
@@ -942,7 +944,8 @@ class SQLiteOrgStore:
                        s.slug AS subject_slug,
                        s.name AS subject_name,
                        s.type AS subject_type,
-                       (SELECT COUNT(*) FROM evidence_log e WHERE e.responsibility_id = r.id) AS evidence_count
+                       (SELECT COUNT(*) FROM evidence_log e WHERE e.responsibility_id = r.id) AS evidence_count,
+                       (SELECT e.source FROM evidence_log e WHERE e.responsibility_id = r.id ORDER BY e.created_at DESC LIMIT 1) AS latest_source
                 FROM responsibilities r
                 JOIN people p ON p.id = r.person_id
                 JOIN subjects s ON s.id = r.subject_id
@@ -1015,7 +1018,8 @@ class SQLiteOrgStore:
                        s.type AS subject_type, s.description AS s_description,
                        s.aliases_json AS s_aliases_json, s.created_at AS s_created_at,
                        s.updated_at AS s_updated_at,
-                       (SELECT COUNT(*) FROM evidence_log e WHERE e.responsibility_id = r.id) AS evidence_count
+                       (SELECT COUNT(*) FROM evidence_log e WHERE e.responsibility_id = r.id) AS evidence_count,
+                       (SELECT e.source FROM evidence_log e WHERE e.responsibility_id = r.id ORDER BY e.created_at DESC LIMIT 1) AS latest_source
                 FROM responsibilities r
                 JOIN people p ON p.id = r.person_id
                 JOIN subjects s ON s.id = r.subject_id

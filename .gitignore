@@ -12,3 +12,4 @@ data/
 .pytest_cache/
 HANDOVER.md
 deploy/azure/*.local.bicepparam
+.mcp.json

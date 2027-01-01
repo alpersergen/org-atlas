@@ -229,9 +229,29 @@ curl -H "Authorization: Bearer YOUR_TOKEN" "http://127.0.0.1:8765/api/search?q=a
 ```
 
 Other endpoints include `/api/me`, `/api/org-chart`, `/api/people`,
-`/api/people/{handle}`, and `/api/responsibilities`. See `/docs` on your
-running server for parameters and response schemas. Avoid putting real tokens
-in shell history or shared scripts.
+`/api/people/{handle}`, and `/api/responsibilities` (`GET` and `POST`, plus
+`POST /api/responsibilities/pr-merge` for CI/CD pipelines). See `/docs` on
+your running server for parameters and response schemas. Avoid putting real
+tokens in shell history or shared scripts.
+
+### Push triggers (optional)
+
+To keep ownership fresh automatically alongside scheduled syncs, Org Atlas
+supports three opt-in push workflows (every update is stored as `inferred` with
+a visible `source` label and deduplicated on `(source, reference_ref)`):
+
+1. **CI/CD PR-merge REST API** (`ci:pr_merge`) — `POST /api/responsibilities`
+   and `POST /api/responsibilities/pr-merge`.
+2. **Git pre-commit / pre-push hooks** (`git_hook:pre_commit`,
+   `git_hook:pre_push`) — `org-atlas hook install|submit|uninstall` and
+   `.pre-commit-hooks.yaml` (fail-open by default).
+3. **Agent pre-push summary hook** (`agent_pre_push`) — opt-in
+   `plugins/org-atlas/hooks.json` that prompts your agent to log a concise,
+   secret-free summary before `git push`.
+
+See the [push triggers guide](https://github.com/alpersergen/org-atlas/blob/main/docs/push-triggers.md)
+for GitHub Actions, Azure Pipelines, `pre-commit`, Antigravity, and Claude Code
+examples.
 
 ## Configuration and providers
 
@@ -477,8 +497,10 @@ flowchart LR
   operations are not restricted to managers or owners by role.
 - `--allow-anonymous` is for local development only and must not be used in
   production.
-- OIDC audience verification is disabled if no audience is configured; set an
-  appropriate audience for your identity provider.
+- OIDC audience verification requires `ORG_ATLAS_OIDC_AUDIENCE` (or the
+  provider's client ID) by default; only set
+  `ORG_ATLAS_OIDC_ALLOW_MISSING_AUDIENCE=true` if you intentionally want to
+  disable audience verification.
 - Treat evidence, profile information, tokens, database files, and external
   search indexes as potentially sensitive. Protect and back up your data.
 

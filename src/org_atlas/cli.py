@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import json
 import typer
 import uvicorn
 
 from org_atlas.config import Settings
 from org_atlas.connectors.sync import run_sync
+from org_atlas.hooks import install_git_hook, submit_hook_update, uninstall_git_hook
+from org_atlas.models import RelationType, SubjectType
 from org_atlas.registry import list_providers, load_provider_class
-from org_atlas.seed import seed_demo_data
+from org_atlas.seed import seed_demo_data, seed_large_demo_org
 from org_atlas.server.app import build_components, create_app
 from org_atlas.service import OrgAtlasService
 
@@ -20,6 +24,8 @@ app = typer.Typer(
 )
 token_app = typer.Typer(help="Manage local bearer API tokens.")
 app.add_typer(token_app, name="token")
+hook_app = typer.Typer(help="Manage optional git pre-commit / pre-push hooks.")
+app.add_typer(hook_app, name="hook")
 
 
 @app.command()
@@ -36,9 +42,28 @@ def init() -> None:
 
 
 @app.command()
-def seed() -> None:
+def seed(
+    people: int | None = typer.Option(
+        None,
+        "--people",
+        "-n",
+        min=4,
+        max=500,
+        help="Populate a larger demo org of N engineers (e.g. --people 50).",
+    ),
+) -> None:
     """Seed the local database with a demo engineering org."""
     settings, store, search_index, _, _ = build_components(Settings())
+    if people is not None:
+        summary = seed_large_demo_org(store, count=people)
+        count = OrgAtlasService(store, search_index).reindex_all(ensure_index=True)
+        store.close()
+        typer.echo(
+            f"Seeded large demo org into {settings.sqlite_path}: "
+            f"{summary['people']} people, {summary['subjects']} subjects, "
+            f"{summary['responsibilities']} responsibilities (indexed {count} entries)"
+        )
+        return
     seed_demo_data(store)
     count = OrgAtlasService(store, search_index).reindex_all(ensure_index=True)
     store.close()
@@ -79,7 +104,12 @@ def serve(
         f"(MCP: /mcp, Auth: {settings.auth_provider}, Storage: {settings.storage_provider}, "
         f"Search: {settings.search_provider}, Embeddings: {settings.embedding_provider})"
     )
-    uvicorn.run(fastapi_app, host=settings.host, port=settings.port)
+    uvicorn.run(
+        fastapi_app,
+        host=settings.host,
+        port=settings.port,
+        timeout_graceful_shutdown=settings.graceful_shutdown_timeout,
+    )
 
 
 @app.command()
@@ -213,3 +243,85 @@ def token_revoke(token_id: str) -> None:
         typer.echo(f"Token not found: {token_id}")
         raise typer.Exit(code=1)
     typer.echo(f"Revoked token {token_id}")
+
+
+@hook_app.command("submit")
+def hook_submit(
+    url: str | None = typer.Option(None, help="Org Atlas server URL (or ORG_ATLAS_URL)."),
+    token: str | None = typer.Option(None, help="Bearer token (or ORG_ATLAS_TOKEN)."),
+    subject: str | None = typer.Option(None, help="Subject name (defaults to repo name)."),
+    subject_type: SubjectType = typer.Option(SubjectType.REPO, "--subject-type", help="Subject type."),
+    relation: RelationType = typer.Option(RelationType.MAINTAINS, help="Relation type."),
+    label: str | None = typer.Option(
+        None,
+        help="Special source label (e.g. git_hook:pre_commit, git_hook:pre_push, agent_pre_push).",
+    ),
+    summary: str | None = typer.Option(
+        None,
+        help="Concise, secret-free summary (or ORG_ATLAS_SUMMARY). Auto-built from git metadata if omitted.",
+    ),
+    ref: str | None = typer.Option(None, help="Deduplication reference_ref."),
+    handle: str | None = typer.Option(None, help="Target person handle (defaults to token owner)."),
+    staged: bool = typer.Option(False, "--staged", help="Inspect staged changes (pre-commit mode)."),
+    strict: bool = typer.Option(False, "--strict", help="Exit non-zero if submission fails or token is missing."),
+    repo: Path = typer.Option(Path("."), help="Git repository path."),
+) -> None:
+    """Submit an inferred responsibility update from a git hook (fail-open unless --strict)."""
+    try:
+        result = submit_hook_update(
+            repo_dir=repo,
+            url=url,
+            token=token,
+            subject_name=subject,
+            subject_type=subject_type,
+            relation=relation,
+            label=label,
+            summary=summary,
+            reference_ref=ref,
+            person_handle=handle,
+            staged=staged,
+            strict=strict,
+        )
+    except RuntimeError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
+
+    if result.get("sent"):
+        dedup = result.get("response", {}).get("deduplicated", False)
+        status = "deduplicated" if dedup else "recorded"
+        typer.echo(f"Org Atlas hook update {status} (source={result['source']})")
+    else:
+        typer.echo(f"Org Atlas hook skipped: {result.get('reason')}")
+
+
+@hook_app.command("install")
+def hook_install(
+    hook: str = typer.Option("pre-commit", "--hook", help="Hook type: pre-commit or pre-push."),
+    label: str | None = typer.Option(None, help="Custom source label recorded by this hook."),
+    repo: Path = typer.Option(Path("."), help="Git repository path."),
+    force: bool = typer.Option(False, "--force", help="Overwrite an existing non-Org-Atlas hook."),
+) -> None:
+    """Install a managed optional Org Atlas git hook."""
+    try:
+        path = install_git_hook(repo, hook_name=hook, label=label, force=force)
+    except (ValueError, FileExistsError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"Installed Org Atlas {hook} hook at {path}")
+
+
+@hook_app.command("uninstall")
+def hook_uninstall(
+    hook: str = typer.Option("pre-commit", "--hook", help="Hook type: pre-commit or pre-push."),
+    repo: Path = typer.Option(Path("."), help="Git repository path."),
+) -> None:
+    """Uninstall a managed Org Atlas git hook."""
+    try:
+        removed = uninstall_git_hook(repo, hook_name=hook)
+    except ValueError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
+    if not removed:
+        typer.echo(f"No managed Org Atlas {hook} hook found.")
+        return
+    typer.echo(f"Removed Org Atlas {hook} hook.")

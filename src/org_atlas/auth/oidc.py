@@ -33,6 +33,11 @@ class OidcJwtAuthProvider:
             raise ValueError(
                 "OidcJwtAuthProvider requires ORG_ATLAS_OIDC_ISSUER and ORG_ATLAS_OIDC_JWKS_URL."
             )
+        if not settings.oidc_audience and not settings.oidc_allow_missing_audience:
+            raise ValueError(
+                "OidcJwtAuthProvider requires ORG_ATLAS_OIDC_AUDIENCE "
+                "(or set ORG_ATLAS_OIDC_ALLOW_MISSING_AUDIENCE=true to disable audience verification)."
+            )
 
     def _get_jwt_modules(self) -> tuple[Any, Any]:
         try:
@@ -74,7 +79,7 @@ class OidcJwtAuthProvider:
         if not raw_handle:
             raise AuthenticationError("Token is missing a usable identity claim.")
 
-        handle = str(raw_handle).split("@", 1)[0].lower()
+        handle = str(raw_handle).strip().lower().lstrip("@")
         roles_raw = claims.get("roles") or claims.get("groups") or ["member"]
         roles = [str(r) for r in roles_raw] if isinstance(roles_raw, list) else ["member"]
         return Principal(
@@ -98,12 +103,13 @@ class AzureEntraAuthProvider(OidcJwtAuthProvider):
                 "AzureEntraAuthProvider requires ORG_ATLAS_AZURE_TENANT_ID."
             )
         tenant = settings.azure_tenant_id.strip()
+        login_host = settings.azure_login_host.rstrip("/")
         derived = settings.model_copy(
             update={
                 "oidc_issuer": settings.oidc_issuer
-                or f"https://login.microsoftonline.com/{tenant}/v2.0",
+                or f"{login_host}/{tenant}/v2.0",
                 "oidc_jwks_url": settings.oidc_jwks_url
-                or f"https://login.microsoftonline.com/{tenant}/discovery/v2.0/keys",
+                or f"{login_host}/{tenant}/discovery/v2.0/keys",
                 "oidc_audience": settings.oidc_audience or settings.azure_client_id,
             }
         )

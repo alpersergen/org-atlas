@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 from org_atlas.config import Settings
+from org_atlas.connectors._common import request_with_retry
 
 _COGNITIVE_SCOPE = "https://cognitiveservices.azure.com/.default"
 
@@ -60,14 +61,28 @@ class AzureOpenAIEmbeddingProvider:
     def embed_batch(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
-        url = (
-            f"{self.endpoint}/openai/deployments/{self.deployment}/embeddings"
-            f"?api-version={self.api_version}"
-        )
-        body: dict[str, Any] = {"input": texts}
-        if self.dimensions:
-            body["dimensions"] = self.dimensions
-        resp = self._client.post(url, headers=self._auth_headers(), json=body)
-        resp.raise_for_status()
-        items = sorted(resp.json()["data"], key=lambda x: x["index"])
-        return [item["embedding"] for item in items]
+        if self.settings.azure_openai_use_v1_endpoint:
+            url = f"{self.endpoint}/openai/v1/embeddings"
+        else:
+            url = (
+                f"{self.endpoint}/openai/deployments/{self.deployment}/embeddings"
+                f"?api-version={self.api_version}"
+            )
+        batch_size = max(1, self.settings.azure_openai_batch_size)
+        attempts = max(1, 1 + self.settings.azure_openai_max_retries)
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), batch_size):
+            chunk = texts[start : start + batch_size]
+            body: dict[str, Any] = {"input": chunk}
+            if self.settings.azure_openai_use_v1_endpoint:
+                body["model"] = self.deployment
+            if self.settings.azure_openai_send_dimensions and self.dimensions:
+                body["dimensions"] = self.dimensions
+            resp = request_with_retry(
+                lambda: self._client.post(url, headers=self._auth_headers(), json=body),
+                attempts=attempts,
+            )
+            resp.raise_for_status()
+            items = sorted(resp.json()["data"], key=lambda x: x["index"])
+            vectors.extend(item["embedding"] for item in items)
+        return vectors

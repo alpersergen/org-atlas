@@ -99,6 +99,7 @@ class Responsibility(BaseModel):
     confidence: float = Field(ge=0.0, le=1.0, default=0.55)
     status: ResponsibilityStatus = ResponsibilityStatus.INFERRED
     evidence_count: int = 0
+    latest_source: str | None = None
     last_verified_at: datetime | None = None
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)

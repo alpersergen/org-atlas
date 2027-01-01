@@ -127,3 +127,38 @@ def test_postgres_schema_validation_and_ddl():
 
 def test_vector_literal_formatting():
     assert _format_vector_literal([0.5, -1.0, 0.25]) == "[0.500000,-1.000000,0.250000]"
+
+
+def test_postgres_reconnect_restores_search_path(monkeypatch):
+    import sys
+    import types
+
+    created_conns: list[_FakeConn] = []
+
+    def fake_connect(*_args, **_kwargs):
+        c = _FakeConn()
+        created_conns.append(c)
+        return c
+
+    fake_psycopg = types.ModuleType("psycopg")
+    fake_psycopg.connect = fake_connect
+    fake_rows = types.ModuleType("psycopg.rows")
+    fake_rows.dict_row = object()
+    monkeypatch.setitem(sys.modules, "psycopg", fake_psycopg)
+    monkeypatch.setitem(sys.modules, "psycopg.rows", fake_rows)
+
+    cfg = Settings(
+        postgres_dsn="postgresql://user@localhost/orgatlas",
+        postgres_schema="org_atlas_app",
+        embedding_dimensions=8,
+    )
+    store = PostgresOrgStore(cfg, embedder=LocalHashEmbeddingProvider(dimensions=8))
+    assert len(created_conns) == 1
+
+    # Simulate dropped connection and reconnect
+    created_conns[0].closed = True
+    reconnected = store._connect()
+    assert len(created_conns) == 2
+    assert reconnected is created_conns[1]
+    assert reconnected.executed == [("SET search_path TO org_atlas_app, public", None)]
+    assert reconnected.commits == 1

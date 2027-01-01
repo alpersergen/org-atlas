@@ -3,252 +3,1177 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Org Atlas — Responsibility Map & Org Chart</title>
+  <title>Org Atlas — Responsibility Map &amp; Org Directory</title>
   <style>
     :root {
-      color-scheme: light dark;
-      --bg: #0f1117;
-      --surface: #171a23;
-      --surface-2: #1f2432;
-      --border: #2c3345;
-      --text: #eef1f7;
-      --muted: #98a2b8;
-      --accent: #6ea8fe;
-      --accent-soft: rgba(110, 168, 254, 0.14);
-      --green: #3dd68c;
-      --green-soft: rgba(61, 214, 140, 0.14);
-      --amber: #f5b942;
-      --amber-soft: rgba(245, 185, 66, 0.15);
-      --red: #f87171;
-      --red-soft: rgba(248, 113, 113, 0.15);
-      --radius: 12px;
-      --font: Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      color-scheme: dark;
+      --bg: #0b0e14;
+      --bg-elev: #111520;
+      --surface: #151a27;
+      --surface-2: #1c2233;
+      --surface-hover: #22293e;
+      --border: #252c40;
+      --border-strong: #343e59;
+      --text: #eef2ff;
+      --text-2: #c6cede;
+      --muted: #8b95b0;
+      --accent: #6c8cff;
+      --accent-2: #38bdf8;
+      --accent-soft: rgba(108, 140, 255, 0.14);
+      --accent-ring: rgba(108, 140, 255, 0.35);
+      --green: #34d399;
+      --green-soft: rgba(52, 211, 153, 0.13);
+      --amber: #fbbf24;
+      --amber-soft: rgba(251, 191, 36, 0.13);
+      --red: #fb7185;
+      --red-soft: rgba(251, 113, 133, 0.14);
+      --violet: #a78bfa;
+      --violet-soft: rgba(167, 139, 250, 0.14);
+      --shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+      --radius: 14px;
+      --radius-sm: 9px;
+      --sidebar-w: 256px;
+      --font: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
     }
-    @media (prefers-color-scheme: light) {
-      :root {
-        --bg: #f5f7fb;
-        --surface: #ffffff;
-        --surface-2: #f0f3f9;
-        --border: #dce2ee;
-        --text: #151926;
-        --muted: #5d677e;
-        --accent: #2563eb;
-        --accent-soft: rgba(37, 99, 235, 0.1);
-        --green: #15803d;
-        --green-soft: rgba(22, 163, 74, 0.1);
-        --amber: #b45309;
-        --amber-soft: rgba(217, 119, 6, 0.1);
-        --red: #b91c1c;
-        --red-soft: rgba(220, 38, 38, 0.1);
-      }
+
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --bg: #f4f6fb;
+      --bg-elev: #eef1f8;
+      --surface: #ffffff;
+      --surface-2: #f1f4fa;
+      --surface-hover: #e8edf7;
+      --border: #dde3ef;
+      --border-strong: #c6cfe2;
+      --text: #111827;
+      --text-2: #374151;
+      --muted: #64748b;
+      --accent: #3b5bfd;
+      --accent-2: #0284c7;
+      --accent-soft: rgba(59, 91, 253, 0.10);
+      --accent-ring: rgba(59, 91, 253, 0.28);
+      --green: #059669;
+      --green-soft: rgba(5, 150, 105, 0.10);
+      --amber: #d97706;
+      --amber-soft: rgba(217, 119, 6, 0.11);
+      --red: #e11d48;
+      --red-soft: rgba(225, 29, 72, 0.10);
+      --violet: #7c3aed;
+      --violet-soft: rgba(124, 58, 237, 0.10);
+      --shadow: 0 12px 30px rgba(15, 23, 42, 0.12);
     }
+
     * { box-sizing: border-box; }
+    html, body { height: 100%; }
     body {
       margin: 0;
       font-family: var(--font);
-      background: var(--bg);
+      background:
+        radial-gradient(900px 420px at 85% -10%, rgba(56, 189, 248, 0.08), transparent 60%),
+        radial-gradient(760px 380px at 15% -8%, rgba(108, 140, 255, 0.10), transparent 55%),
+        var(--bg);
       color: var(--text);
       line-height: 1.5;
+      font-size: 14px;
     }
-    header {
+    .mono { font-family: var(--mono); }
+    .num { font-variant-numeric: tabular-nums; }
+    .hidden { display: none !important; }
+
+    /* App Shell */
+    .shell { display: flex; min-height: 100vh; }
+
+    .sidebar {
+      width: var(--sidebar-w);
+      flex-shrink: 0;
+      background: var(--bg-elev);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      padding: 18px 14px;
       position: sticky;
       top: 0;
-      z-index: 10;
-      background: var(--surface);
-      border-bottom: 1px solid var(--border);
-      padding: 12px 24px;
+      height: 100vh;
+      overflow-y: auto;
+      z-index: 30;
+    }
+
+    .brand {
       display: flex;
-      flex-wrap: wrap;
+      align-items: center;
+      gap: 11px;
+      padding: 4px 8px 16px;
+      font-weight: 700;
+      font-size: 1.05rem;
+      letter-spacing: -0.02em;
+    }
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      display: grid;
+      place-items: center;
+      color: #fff;
+      font-weight: 800;
+      font-size: 0.95rem;
+      box-shadow: 0 6px 18px rgba(108, 140, 255, 0.30);
+      flex-shrink: 0;
+    }
+    .brand-sub { font-size: 0.71rem; color: var(--muted); font-weight: 500; margin-top: -2px; }
+
+    .cmd-trigger {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      cursor: pointer;
+      margin-bottom: 16px;
+      transition: border-color 0.15s, background 0.15s;
+      font-size: 0.84rem;
+    }
+    .cmd-trigger:hover { border-color: var(--border-strong); color: var(--text); }
+    .kbd {
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      padding: 2px 6px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--muted);
+    }
+
+    .nav-label {
+      font-size: 0.68rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      font-weight: 600;
+      padding: 0 10px 6px;
+    }
+    .nav-list { display: flex; flex-direction: column; gap: 3px; margin-bottom: 18px; }
+    .nav-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-2);
+      cursor: pointer;
+      font: inherit;
+      font-weight: 500;
+      text-align: left;
+      transition: background 0.15s, color 0.15s, border-color 0.15s;
+    }
+    .nav-btn:hover { background: var(--surface); color: var(--text); }
+    .nav-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: rgba(108, 140, 255, 0.25);
+      font-weight: 600;
+    }
+    .nav-btn-left { display: flex; align-items: center; gap: 9px; }
+    .nav-icon { width: 16px; height: 16px; flex-shrink: 0; opacity: 0.9; }
+
+    .sidebar-actions { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+
+    .sidebar-spacer { flex: 1; }
+
+    .provider-box {
+      padding: 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      margin-bottom: 10px;
+    }
+    .provider-grid { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+
+    .user-card {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      cursor: pointer;
+      text-align: left;
+      color: var(--text);
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .user-card:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+    .user-meta { min-width: 0; flex: 1; }
+    .user-name { font-weight: 600; font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .user-sub { font-size: 0.74rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    /* Main Content */
+    .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: color-mix(in srgb, var(--bg) 82%, transparent);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 28px;
+      display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
     }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.05rem; }
-    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); display: inline-block; }
-    .provider-pills { display: flex; flex-wrap: wrap; gap: 6px; font-size: 0.74rem; color: var(--muted); }
+    .topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .topbar-title { font-weight: 700; font-size: 1.05rem; letter-spacing: -0.015em; margin: 0; }
+    .topbar-right { display: flex; align-items: center; gap: 8px; }
+    .mobile-menu-btn { display: none; }
+
+    .content { max-width: 1280px; width: 100%; margin: 0 auto; padding: 22px 28px 64px; }
+
+    /* Buttons & Inputs */
+    input, select, textarea, button {
+      font: inherit;
+      color: var(--text);
+    }
+    .input, select, textarea {
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      padding: 9px 12px;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .input:focus, select:focus, textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-ring);
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 8px 13px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+      font-weight: 550;
+      font-size: 0.85rem;
+      white-space: nowrap;
+      transition: background 0.15s, border-color 0.15s, transform 0.08s;
+    }
+    .btn:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+    .btn:active { transform: translateY(1px); }
+    .btn-sm { padding: 5px 10px; font-size: 0.78rem; border-radius: 7px; }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), #5274f9);
+      border-color: transparent;
+      color: #fff;
+      box-shadow: 0 4px 14px rgba(108, 140, 255, 0.25);
+    }
+    .btn-primary:hover { filter: brightness(1.06); background: linear-gradient(135deg, var(--accent), #5274f9); }
+    .btn-confirm { background: var(--green-soft); color: var(--green); border-color: transparent; }
+    .btn-confirm:hover { filter: brightness(1.06); background: var(--green-soft); }
+    .btn-danger { background: var(--red-soft); color: var(--red); border-color: transparent; }
+    .btn-danger:hover { filter: brightness(1.06); background: var(--red-soft); }
+    .btn-ghost { background: transparent; border-color: transparent; color: var(--muted); }
+    .btn-ghost:hover { background: var(--surface-2); color: var(--text); border-color: transparent; }
+
+    /* Pills & Badges */
     .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
       padding: 2px 8px;
       border-radius: 999px;
+      font-size: 0.73rem;
+      font-weight: 550;
       border: 1px solid var(--border);
       background: var(--surface-2);
+      color: var(--text-2);
       white-space: nowrap;
     }
-    .pill.verified { color: var(--green); border-color: transparent; background: var(--green-soft); }
-    .pill.inferred { color: var(--amber); border-color: transparent; background: var(--amber-soft); }
-    .pill.stale { color: var(--red); border-color: transparent; background: var(--red-soft); }
-    .pill.relation { color: var(--accent); border-color: transparent; background: var(--accent-soft); }
-
-    main { max-width: 1180px; margin: 0 auto; padding: 20px 24px 60px; }
-    .token-bar {
-      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
-      background: var(--surface); border: 1px solid var(--border);
-      border-radius: var(--radius); padding: 10px 14px; margin-bottom: 18px;
+    .pill.verified { background: var(--green-soft); color: var(--green); border-color: transparent; }
+    .pill.inferred { background: var(--amber-soft); color: var(--amber); border-color: transparent; }
+    .pill.stale { background: var(--red-soft); color: var(--red); border-color: transparent; }
+    .pill.relation { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+    .pill.source { background: var(--violet-soft); color: var(--violet); border-color: transparent; font-family: var(--mono); font-size: 0.7rem; }
+    .pill.dot-ok::before {
+      content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--green); display: inline-block;
     }
-    .token-bar label { font-size: 0.85rem; color: var(--muted); font-weight: 500; }
-    input, select, button {
-      font: inherit;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: var(--surface-2);
-      color: var(--text);
-      padding: 7px 11px;
+    .pill.dot-err::before {
+      content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--red); display: inline-block;
     }
-    input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
-    button { cursor: pointer; font-weight: 500; }
-    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
-    button.confirm { background: var(--green-soft); color: var(--green); border-color: transparent; }
-    button.danger { background: var(--red-soft); color: var(--red); border-color: transparent; }
-    button:hover { opacity: 0.92; }
 
-    .tabs { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
-    .tab {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      padding: 8px 16px;
+    /* Filter Chips */
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .chip {
+      padding: 5px 11px;
       border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
       color: var(--muted);
+      font-size: 0.78rem;
+      font-weight: 550;
+      cursor: pointer;
+      transition: all 0.14s;
     }
-    .tab.active {
+    .chip:hover { color: var(--text); border-color: var(--border-strong); }
+    .chip.active {
       background: var(--accent-soft);
       color: var(--accent);
-      border-color: var(--accent);
-      font-weight: 600;
+      border-color: rgba(108, 140, 255, 0.42);
     }
-    .panel { display: none; }
+
+    /* Avatar */
+    .avatar {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 0.8rem;
+      color: #fff;
+      flex-shrink: 0;
+      letter-spacing: 0.02em;
+    }
+    .avatar-sm { width: 26px; height: 26px; border-radius: 7px; font-size: 0.68rem; }
+    .avatar-lg { width: 48px; height: 48px; border-radius: 14px; font-size: 1.05rem; }
+
+    /* KPI Strip */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 22px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      cursor: pointer;
+      text-align: left;
+      transition: border-color 0.15s, transform 0.12s;
+    }
+    .kpi:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+    .kpi-label { font-size: 0.76rem; color: var(--muted); font-weight: 550; display: flex; justify-content: space-between; align-items: center; }
+    .kpi-val { font-size: 1.55rem; font-weight: 750; letter-spacing: -0.025em; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .kpi-sub { font-size: 0.75rem; color: var(--muted); margin-top: 3px; }
+    .health-bar {
+      display: flex;
+      height: 7px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: var(--surface-2);
+      margin-top: 8px;
+      gap: 2px;
+    }
+    .health-seg-v { background: var(--green); }
+    .health-seg-i { background: var(--amber); }
+    .health-seg-s { background: var(--red); }
+
+    /* Panels */
+    .panel { display: none; animation: fadeIn 0.16s ease; }
     .panel.active { display: block; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 16px;
+      padding: 16px 18px;
       margin-bottom: 12px;
+      transition: border-color 0.15s;
     }
+    .card:hover { border-color: var(--border-strong); }
     .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-    .muted { color: var(--muted); font-size: 0.86rem; }
-    .empty { color: var(--muted); padding: 28px; text-align: center; border: 1px dashed var(--border); border-radius: var(--radius); }
+    .muted { color: var(--muted); font-size: 0.84rem; }
+    .empty {
+      color: var(--muted);
+      padding: 36px 24px;
+      text-align: center;
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius);
+      background: color-mix(in srgb, var(--surface) 55%, transparent);
+    }
     .error-banner {
-      display: none; margin-bottom: 16px; padding: 10px 14px; border-radius: 8px;
-      background: var(--red-soft); color: var(--red); font-size: 0.88rem;
+      display: none;
+      margin-bottom: 16px;
+      padding: 11px 14px;
+      border-radius: var(--radius-sm);
+      background: var(--red-soft);
+      border: 1px solid rgba(251, 113, 133, 0.28);
+      color: var(--red);
+      font-size: 0.86rem;
     }
 
-    /* Org chart tree */
-    .tree { list-style: none; padding-left: 22px; margin: 6px 0 0; border-left: 1px solid var(--border); }
-    .tree-root { list-style: none; padding-left: 0; border-left: none; }
-    .tree-node { margin: 10px 0; }
+    /* Search Hero */
+    .search-hero {
+      background:
+        radial-gradient(600px 200px at 90% 0%, rgba(56, 189, 248, 0.11), transparent 60%),
+        linear-gradient(135deg, var(--surface), var(--bg-elev));
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px 22px;
+      margin-bottom: 18px;
+    }
+    .search-hero h2 { margin: 0 0 4px; font-size: 1.25rem; letter-spacing: -0.02em; }
+    .search-hero p { margin: 0 0 14px; color: var(--muted); font-size: 0.88rem; }
+    .search-bar { display: flex; gap: 8px; flex-wrap: wrap; }
+    .search-bar .input { flex: 1; min-width: 240px; padding: 11px 14px; font-size: 0.94rem; }
+    .search-meta-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+    .toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.8rem;
+      color: var(--muted);
+      cursor: pointer;
+      user-select: none;
+    }
+    .toggle input { accent-color: var(--accent); cursor: pointer; }
+
+    /* Hit Cards */
+    .hit-person-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      background: none;
+      border: none;
+      padding: 0;
+      cursor: pointer;
+      text-align: left;
+      color: var(--text);
+    }
+    .hit-person-link:hover strong { color: var(--accent); }
+    .async-callout {
+      margin-top: 10px;
+      padding: 9px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 0.81rem;
+    }
+    .evidence-strip {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      font-size: 0.8rem;
+      color: var(--muted);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .evidence-line { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; }
+    .confidence-bar {
+      width: 78px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      overflow: hidden;
+      display: inline-block;
+      vertical-align: middle;
+      margin: 0 4px;
+    }
+    .confidence-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); border-radius: 999px; }
+
+    /* Org Chart */
+    .org-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .org-toolbar .input { min-width: 220px; flex: 1; max-width: 340px; }
+    .breadcrumbs {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-bottom: 12px;
+    }
+    .crumb {
+      background: none;
+      border: none;
+      padding: 2px 6px;
+      border-radius: 6px;
+      color: var(--accent);
+      cursor: pointer;
+      font-weight: 550;
+    }
+    .crumb:hover { background: var(--accent-soft); }
+    .crumb-current { color: var(--text); font-weight: 650; padding: 2px 6px; }
+
+    .org-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
+      gap: 18px;
+      align-items: start;
+    }
+    .tree { list-style: none; padding-left: 24px; margin: 4px 0 0; border-left: 1px solid var(--border); }
+    .tree-root { list-style: none; padding-left: 0; margin: 0; border-left: none; }
+    .tree-node { margin: 8px 0; }
     .person-card {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
       padding: 12px 14px;
+      transition: border-color 0.14s, background 0.14s;
+    }
+    .person-card:hover { border-color: var(--border-strong); }
+    .person-card.selected {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent-soft);
+    }
+    .person-card.dimmed { opacity: 0.45; }
+    .person-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .person-main { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; cursor: pointer; }
+    .person-text { min-width: 0; }
+    .person-title { font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .person-role { font-size: 0.8rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .collapse-btn {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--muted);
       cursor: pointer;
-      transition: border-color 0.15s;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      font-size: 0.72rem;
     }
-    .person-card:hover { border-color: var(--accent); }
-    .subjects { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-    .layout-grid { display: grid; grid-template-columns: 1.7fr 1fr; gap: 18px; align-items: start; }
-    @media (max-width: 820px) { .layout-grid { grid-template-columns: 1fr; } }
-    .confidence-bar {
-      width: 80px; height: 6px; border-radius: 999px; background: var(--surface-2); overflow: hidden; display: inline-block; vertical-align: middle;
+    .collapse-btn:hover { color: var(--text); border-color: var(--border-strong); }
+    .collapse-spacer { width: 24px; flex-shrink: 0; }
+    .subjects-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; padding-left: 34px; }
+    .focus-btn { opacity: 0.78; }
+    .person-card:hover .focus-btn { opacity: 1; }
+
+    /* Profile Drawer */
+    .drawer {
+      position: sticky;
+      top: 72px;
+      max-height: calc(100vh - 96px);
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
     }
-    .confidence-fill { height: 100%; background: var(--accent); }
-    .search-controls { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
-    .search-controls input { flex: 1; min-width: 220px; }
+    .drawer-section { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+    .drawer-section h4 { margin: 0 0 9px; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .rel-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 9px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+    .rel-link:hover { border-color: var(--accent); color: var(--accent); }
+    .timeline { display: flex; flex-direction: column; gap: 9px; }
+    .timeline-item {
+      border-left: 2px solid var(--border-strong);
+      padding-left: 10px;
+      font-size: 0.8rem;
+    }
+
+    /* Systems Grid */
+    .systems-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 12px;
+    }
+    .system-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: border-color 0.14s, transform 0.12s;
+    }
+    .system-card:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+    .owner-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .owner-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      font-size: 0.76rem;
+      cursor: pointer;
+      color: var(--text);
+    }
+    .owner-chip:hover { border-color: var(--accent); color: var(--accent); }
+
+    /* Modals */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: rgba(5, 8, 16, 0.65);
+      backdrop-filter: blur(4px);
+      display: grid;
+      place-items: center;
+      padding: 20px;
+    }
+    .modal {
+      width: 100%;
+      max-width: 520px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    .modal-head {
+      padding: 15px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: 700;
+    }
+    .modal-body { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+    .modal-foot {
+      padding: 12px 18px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      background: var(--bg-elev);
+    }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 0.8rem; font-weight: 600; color: var(--text-2); }
+    .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+    /* Command Palette */
+    .cmd-modal { max-width: 580px; }
+    .cmd-input {
+      width: 100%;
+      border: none;
+      border-bottom: 1px solid var(--border);
+      background: transparent;
+      padding: 15px 18px;
+      font-size: 0.98rem;
+      outline: none;
+      color: var(--text);
+    }
+    .cmd-list { max-height: 360px; overflow-y: auto; padding: 8px; }
+    .cmd-group-label {
+      font-size: 0.68rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      padding: 8px 10px 4px;
+      font-weight: 650;
+    }
+    .cmd-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 11px;
+      border-radius: 9px;
+      border: none;
+      background: transparent;
+      color: var(--text);
+      cursor: pointer;
+      text-align: left;
+    }
+    .cmd-item:hover, .cmd-item.active { background: var(--accent-soft); color: var(--accent); }
+    .cmd-item-sub { font-size: 0.76rem; color: var(--muted); }
+
+    /* Toasts */
+    .toasts {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 80;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .toast {
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow);
+      font-size: 0.84rem;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      animation: fadeIn 0.16s ease;
+    }
+    .toast.ok { border-left: 3px solid var(--green); }
+    .toast.err { border-left: 3px solid var(--red); }
+
+    @media (max-width: 960px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .org-grid { grid-template-columns: 1fr; }
+      .drawer { position: static; max-height: none; }
+    }
+    @media (max-width: 780px) {
+      .sidebar {
+        position: fixed;
+        left: -100%;
+        top: 0;
+        transition: left 0.2s ease;
+        box-shadow: var(--shadow);
+      }
+      .sidebar.open { left: 0; }
+      .mobile-menu-btn { display: inline-flex; }
+      .topbar, .content { padding-left: 16px; padding-right: 16px; }
+      .field-row { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
-  <header>
-    <div class="brand"><span class="dot"></span> Org Atlas</div>
-    <div id="health-pills" class="provider-pills">
-      <span class="pill">connecting…</span>
+  <div class="shell">
+    <!-- Sidebar -->
+    <aside id="sidebar" class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">OA</div>
+        <div>
+          <div>Org Atlas</div>
+          <div class="brand-sub">Living Responsibility Map</div>
+        </div>
+      </div>
+
+      <button class="cmd-trigger" id="open-cmd-btn" type="button">
+        <span>Jump to anything…</span>
+        <span class="kbd">Ctrl+K</span>
+      </button>
+
+      <div class="nav-label">Workspace</div>
+      <nav class="nav-list">
+        <button class="nav-btn active" data-tab="search" type="button">
+          <span class="nav-btn-left">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            Who Owns?
+          </span>
+        </button>
+        <button class="nav-btn" data-tab="org" type="button">
+          <span class="nav-btn-left">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2"/></svg>
+            Org Chart
+          </span>
+          <span id="nav-people-count" class="pill num">0</span>
+        </button>
+        <button class="nav-btn" data-tab="systems" type="button">
+          <span class="nav-btn-left">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            Systems
+          </span>
+          <span id="nav-systems-count" class="pill num">0</span>
+        </button>
+        <button class="nav-btn" data-tab="review" type="button">
+          <span class="nav-btn-left">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+            Review Queue
+          </span>
+          <span id="review-count" class="pill inferred num">0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-actions">
+        <button class="btn btn-primary" id="open-propose-btn" type="button">+ Propose Update</button>
+      </div>
+
+      <div class="sidebar-spacer"></div>
+
+      <div class="provider-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span class="muted" style="font-size:0.72rem;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;">Backends</span>
+          <span id="health-status" class="pill dot-ok">connecting</span>
+        </div>
+        <div id="health-pills" class="provider-grid"></div>
+      </div>
+
+      <button class="user-card" id="open-auth-btn" type="button" title="Switch token or sign out">
+        <div id="user-avatar" class="avatar avatar-sm" style="background:var(--accent);">?</div>
+        <div class="user-meta">
+          <div id="user-name" class="user-name">Not connected</div>
+          <div id="user-handle" class="user-sub">Click to enter bearer token</div>
+        </div>
+        <span class="muted" style="font-size:0.75rem;">⇄</span>
+      </button>
+    </aside>
+
+    <!-- Main -->
+    <div class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="btn btn-sm mobile-menu-btn" id="mobile-menu-btn" type="button">☰</button>
+          <h1 id="topbar-title" class="topbar-title">Who Owns?</h1>
+        </div>
+        <div class="topbar-right">
+          <button class="btn btn-sm" id="topbar-cmd-btn" type="button" title="Command Palette (Ctrl+K)">
+            Search <span class="kbd">Ctrl+K</span>
+          </button>
+          <button class="btn btn-sm" id="theme-toggle-btn" type="button" title="Toggle light/dark theme">◐ Theme</button>
+          <button class="btn btn-sm" id="refresh-all-btn" type="button" title="Refresh data">↻ Refresh</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <div id="error-banner" class="error-banner"></div>
+
+        <!-- KPI Strip -->
+        <section class="kpi-grid" aria-label="Organization summary">
+          <button class="kpi" type="button" data-kpi-tab="org">
+            <div class="kpi-label"><span>People</span><span>→</span></div>
+            <div id="kpi-people" class="kpi-val">—</div>
+            <div id="kpi-people-sub" class="kpi-sub">Active members</div>
+          </button>
+          <button class="kpi" type="button" data-kpi-tab="org">
+            <div class="kpi-label"><span>Teams</span><span>→</span></div>
+            <div id="kpi-teams" class="kpi-val">—</div>
+            <div id="kpi-teams-sub" class="kpi-sub">Click to browse org chart</div>
+          </button>
+          <button class="kpi" type="button" data-kpi-tab="systems">
+            <div class="kpi-label"><span>Systems</span><span>→</span></div>
+            <div id="kpi-systems" class="kpi-val">—</div>
+            <div id="kpi-systems-sub" class="kpi-sub">Services, repos &amp; domains</div>
+          </button>
+          <button class="kpi" type="button" data-kpi-tab="review">
+            <div class="kpi-label"><span>Ownership Health</span><span>→</span></div>
+            <div id="kpi-health-val" class="kpi-val">—</div>
+            <div class="health-bar">
+              <div id="seg-v" class="health-seg-v" style="width:0%"></div>
+              <div id="seg-i" class="health-seg-i" style="width:0%"></div>
+              <div id="seg-s" class="health-seg-s" style="width:0%"></div>
+            </div>
+            <div id="kpi-health-sub" class="kpi-sub">Verified · Inferred · Stale</div>
+          </button>
+        </section>
+
+        <!-- Panel 1: Who Owns? -->
+        <section id="panel-search" class="panel active">
+          <div class="search-hero">
+            <h2>Find the right owner without pinging everyone</h2>
+            <p>Hybrid keyword + semantic search with freshness decay, confidence, source labels, and async contact preferences.</p>
+            <div class="search-bar">
+              <input id="search-input" class="input" type="text" placeholder="Search services, repos, topics, or symptoms (e.g. webhook retries, OIDC refresh, k8s)..." />
+              <button class="btn btn-primary" id="search-btn" type="button">Search</button>
+            </div>
+            <div class="search-meta-row">
+              <div id="search-type-chips" class="chips"></div>
+              <label class="toggle"><input id="include-stale-toggle" type="checkbox" checked /> Include stale</label>
+            </div>
+            <div id="quick-suggestions" class="chips" style="margin-top:10px;"></div>
+          </div>
+          <div id="search-results">
+            <div class="empty">Enter a query above or click a system suggestion to discover owners.</div>
+          </div>
+        </section>
+
+        <!-- Panel 2: Org Chart -->
+        <section id="panel-org" class="panel">
+          <div id="org-team-chips" class="chips" style="margin-bottom:12px;"></div>
+          <div class="org-toolbar">
+            <input id="org-quick-filter" class="input" type="text" placeholder="Filter visible tree by name, @handle, role, or system..." />
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn btn-sm" id="org-expand-all-btn" type="button">Expand all</button>
+              <button class="btn btn-sm" id="org-collapse-btn" type="button">Top 2 levels</button>
+              <button class="btn btn-sm" id="refresh-org-btn" type="button">↻ Refresh</button>
+            </div>
+          </div>
+          <div id="org-breadcrumbs" class="breadcrumbs hidden"></div>
+          <div class="org-grid">
+            <div id="org-tree"><div class="empty">Loading org chart…</div></div>
+            <aside id="profile-drawer" class="drawer">
+              <div class="muted" style="text-align:center;padding:24px 10px;">
+                Select any teammate from the chart, search results, or Systems directory to inspect their responsibilities, manager, direct reports, and async preferences.
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <!-- Panel 3: Systems Directory -->
+        <section id="panel-systems" class="panel">
+          <div class="search-bar" style="margin-bottom:12px;">
+            <input id="systems-search" class="input" type="text" placeholder="Filter systems by name, slug, alias, or description..." />
+            <select id="systems-health-filter">
+              <option value="all">All health states</option>
+              <option value="verified">Has verified owner</option>
+              <option value="inferred">Needs review</option>
+              <option value="stale">Has stale edge</option>
+            </select>
+          </div>
+          <div id="systems-type-chips" class="chips" style="margin-bottom:14px;"></div>
+          <div id="systems-grid" class="systems-grid"><div class="empty">Loading systems catalog…</div></div>
+        </section>
+
+        <!-- Panel 4: Review Queue -->
+        <section id="panel-review" class="panel">
+          <div class="row" style="margin-bottom:12px;">
+            <div>
+              <div style="font-weight:650;">Inferred Responsibility Review Queue</div>
+              <div class="muted">Agent and hook updates default to <strong>inferred</strong>. Confirm accurate ownership or flag outdated entries without deleting history.</div>
+            </div>
+            <button class="btn btn-sm" id="refresh-review-btn" type="button">↻ Refresh</button>
+          </div>
+          <div class="search-bar" style="margin-bottom:10px;">
+            <input id="review-search" class="input" type="text" placeholder="Filter queue by person, system, or summary..." />
+          </div>
+          <div id="review-source-chips" class="chips" style="margin-bottom:14px;"></div>
+          <div id="review-list"><div class="empty">Loading inferred queue…</div></div>
+        </section>
+      </main>
     </div>
-  </header>
+  </div>
 
-  <main>
-    <div class="token-bar">
-      <label for="token-input">Bearer Token</label>
-      <input id="token-input" type="password" placeholder="oa_... (leave blank in --allow-anonymous mode)" style="flex:1;min-width:220px;" />
-      <button class="primary" id="save-token-btn">Connect</button>
-      <button id="clear-token-btn">Clear</button>
-      <span id="whoami" class="muted"></span>
+  <!-- Command Palette Modal -->
+  <div id="cmd-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Command Palette">
+    <div class="modal cmd-modal">
+      <input id="cmd-input" class="cmd-input" type="text" placeholder="Jump to a person, team, system, or action…" autocomplete="off" />
+      <div id="cmd-list" class="cmd-list"></div>
     </div>
+  </div>
 
-    <div id="error-banner" class="error-banner"></div>
-
-    <div class="tabs">
-      <button class="tab active" data-tab="search">Who Owns?</button>
-      <button class="tab" data-tab="org">Org Chart</button>
-      <button class="tab" data-tab="review">Review Queue <span id="review-count" class="pill inferred" style="margin-left:4px;">0</span></button>
+  <!-- Auth / Switch Token Modal -->
+  <div id="auth-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Connect account">
+    <div class="modal">
+      <div class="modal-head">
+        <span>Connect or Switch Account</span>
+        <button class="btn btn-ghost btn-sm" data-close-modal="auth-backdrop" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="muted">
+          Paste a bearer token from <code class="mono">org-atlas token create --handle &lt;you&gt; --label ui</code>
+          (or leave blank in <code class="mono">--allow-anonymous</code> dev mode). Tokens are stored only in this browser's <code class="mono">localStorage</code>.
+        </div>
+        <div class="field">
+          <label for="token-input">Bearer Token</label>
+          <input id="token-input" class="input mono" type="password" placeholder="oa_..." />
+        </div>
+        <div id="auth-modal-msg" class="muted"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-danger" id="clear-token-btn" type="button">Sign out</button>
+        <button class="btn" data-close-modal="auth-backdrop" type="button">Cancel</button>
+        <button class="btn btn-primary" id="save-token-btn" type="button">Connect</button>
+      </div>
     </div>
+  </div>
 
-    <!-- Search Panel -->
-    <section id="panel-search" class="panel active">
-      <div class="search-controls">
-        <input id="search-input" type="text" placeholder="Search services, topics, or symptoms (e.g. webhook retries, OAuth refresh, k8s)..." />
-        <select id="search-type">
-          <option value="">All types</option>
-          <option value="service">service</option>
-          <option value="repo">repo</option>
-          <option value="domain">domain</option>
-          <option value="tool">tool</option>
-          <option value="process">process</option>
-        </select>
-        <button class="primary" id="search-btn">Search</button>
+  <!-- Flag Stale Modal -->
+  <div id="stale-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Flag responsibility as stale">
+    <div class="modal">
+      <div class="modal-head">
+        <span>Flag as Stale</span>
+        <button class="btn btn-ghost btn-sm" data-close-modal="stale-backdrop" type="button">✕</button>
       </div>
-      <div id="search-results"><div class="empty">Enter a query to find who owns or knows about a system.</div></div>
-    </section>
+      <div class="modal-body">
+        <div id="stale-target-label" class="muted"></div>
+        <div class="chips">
+          <button class="chip stale-preset" type="button" data-reason="Changed teams">Changed teams</button>
+          <button class="chip stale-preset" type="button" data-reason="Ownership handed off">Ownership handed off</button>
+          <button class="chip stale-preset" type="button" data-reason="Service deprecated">Service deprecated</button>
+          <button class="chip stale-preset" type="button" data-reason="No longer accurate">No longer accurate</button>
+        </div>
+        <div class="field">
+          <label for="stale-reason-input">Reason (kept in audit trail)</label>
+          <input id="stale-reason-input" class="input" type="text" placeholder="Explain why this entry is outdated..." />
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" data-close-modal="stale-backdrop" type="button">Cancel</button>
+        <button class="btn btn-danger" id="confirm-stale-btn" type="button">Flag stale</button>
+      </div>
+    </div>
+  </div>
 
-    <!-- Org Chart Panel -->
-    <section id="panel-org" class="panel">
-      <div class="search-controls">
-        <input id="team-filter" type="text" placeholder="Filter by team (optional)..." />
-        <button class="primary" id="refresh-org-btn">Refresh Chart</button>
+  <!-- Propose Update Modal -->
+  <div id="propose-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Propose responsibility update">
+    <div class="modal">
+      <div class="modal-head">
+        <span>Propose Responsibility Update</span>
+        <button class="btn btn-ghost btn-sm" data-close-modal="propose-backdrop" type="button">✕</button>
       </div>
-      <div class="layout-grid">
-        <div id="org-tree"><div class="empty">Loading org chart…</div></div>
-        <aside id="profile-drawer" class="card">
-          <div class="muted">Click any person in the org chart to inspect their profile, responsibilities, and async contact preferences.</div>
-        </aside>
+      <div class="modal-body">
+        <div class="muted">New updates are always stored as <strong>inferred</strong> with source label <code class="mono">web_ui</code> so reviewers can confirm them. Never include secrets or raw code.</div>
+        <div class="field-row">
+          <div class="field">
+            <label for="prop-subject">Subject / System</label>
+            <input id="prop-subject" class="input" type="text" placeholder="e.g. billing-webhooks" />
+          </div>
+          <div class="field">
+            <label for="prop-type">Type</label>
+            <select id="prop-type">
+              <option value="service">service</option>
+              <option value="repo">repo</option>
+              <option value="domain">domain</option>
+              <option value="tool">tool</option>
+              <option value="process">process</option>
+              <option value="team">team</option>
+              <option value="other">other</option>
+            </select>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="prop-relation">Relation</label>
+            <select id="prop-relation">
+              <option value="owns">owns</option>
+              <option value="maintains" selected>maintains</option>
+              <option value="reviews">reviews</option>
+              <option value="knows">knows</option>
+              <option value="escalation">escalation</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="prop-handle">Person handle (optional)</label>
+            <input id="prop-handle" class="input" type="text" placeholder="Defaults to you" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="prop-summary">Summary (1–2 concise sentences)</label>
+          <textarea id="prop-summary" rows="3" placeholder="Describe ownership scope or recent work..."></textarea>
+        </div>
+        <div class="field">
+          <label for="prop-ref">Reference (optional)</label>
+          <input id="prop-ref" class="input mono" type="text" placeholder="e.g. pr#412 or ticket-123" />
+        </div>
       </div>
-    </section>
+      <div class="modal-foot">
+        <button class="btn" data-close-modal="propose-backdrop" type="button">Cancel</button>
+        <button class="btn btn-primary" id="submit-propose-btn" type="button">Submit as inferred</button>
+      </div>
+    </div>
+  </div>
 
-    <!-- Inferred Review Queue Panel -->
-    <section id="panel-review" class="panel">
-      <div class="row" style="margin-bottom:12px;">
-        <div class="muted">Agent-contributed entries default to <strong>inferred</strong>. Confirm accurate ownership or flag outdated items.</div>
-        <button id="refresh-review-btn">Refresh</button>
-      </div>
-      <div id="review-list"><div class="empty">Loading inferred queue…</div></div>
-    </section>
-  </main>
+  <!-- Toast Stack -->
+  <div id="toasts" class="toasts" aria-live="polite"></div>
 
   <script>
     const TOKEN_KEY = "org_atlas_token";
-    const els = {
-      tokenInput: document.getElementById("token-input"),
-      whoami: document.getElementById("whoami"),
-      error: document.getElementById("error-banner"),
-      healthPills: document.getElementById("health-pills"),
-      searchInput: document.getElementById("search-input"),
-      searchType: document.getElementById("search-type"),
-      searchResults: document.getElementById("search-results"),
-      teamFilter: document.getElementById("team-filter"),
-      orgTree: document.getElementById("org-tree"),
-      profileDrawer: document.getElementById("profile-drawer"),
-      reviewList: document.getElementById("review-list"),
-      reviewCount: document.getElementById("review-count"),
+    const THEME_KEY = "org_atlas_theme";
+    const SUBJECT_TYPES = ["service", "repo", "domain", "tool", "process", "team", "other"];
+    const AVATAR_COLORS = ["#6366f1", "#0ea5e9", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6", "#14b8a6", "#f97316"];
+
+    const state = {
+      activeTab: "search",
+      me: null,
+      stats: null,
+      people: [],
+      subjects: [],
+      orgRoots: [],
+      orgTeam: "",
+      orgFocusRoot: null,
+      orgBreadcrumbs: [],
+      collapsedHandles: new Set(),
+      selectedHandle: null,
+      orgFilterText: "",
+      searchType: "",
+      systemsType: "",
+      systemsHealth: "all",
+      systemsQuery: "",
+      reviewItems: [],
+      reviewSource: "",
+      reviewQuery: "",
+      staleTargetId: null,
+      cmdItems: [],
+      cmdIndex: 0,
     };
 
-    function getToken() { return localStorage.getItem(TOKEN_KEY) || ""; }
+    const $ = (id) => document.getElementById(id);
+
     function esc(str) {
       return String(str ?? "").replace(/[&<>"']/g, (m) => (
         {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]
       ));
     }
-    function showError(msg) {
-      if (!msg) { els.error.style.display = "none"; els.error.textContent = ""; return; }
-      els.error.textContent = msg;
-      els.error.style.display = "block";
+
+    function avatarColor(key) {
+      const s = String(key || "?");
+      let hash = 0;
+      for (let i = 0; i < s.length; i++) hash = ((hash << 5) - hash + s.charCodeAt(i)) | 0;
+      return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
     }
+
+    function initials(name) {
+      const parts = String(name || "?").trim().split(/\s+/).filter(Boolean);
+      if (!parts.length) return "?";
+      if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+      return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+    }
+
+    function avatarHtml(name, handle, size = "") {
+      const cls = size ? `avatar ${size}` : "avatar";
+      return `<div class="${cls}" style="background:${avatarColor(handle || name)};">${esc(initials(name || handle))}</div>`;
+    }
+
+    function shortDate(iso) {
+      if (!iso) return "";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return "";
+      const diffMs = Date.now() - d.getTime();
+      const mins = Math.floor(diffMs / 60000);
+      if (mins < 1) return "just now";
+      if (mins < 60) return `${mins}m ago`;
+      const hrs = Math.floor(mins / 60);
+      if (hrs < 24) return `${hrs}h ago`;
+      const days = Math.floor(hrs / 24);
+      if (days < 30) return `${days}d ago`;
+      return d.toLocaleDateString();
+    }
+
+    function getToken() { return localStorage.getItem(TOKEN_KEY) || ""; }
+
+    function showError(msg) {
+      const el = $("error-banner");
+      if (!msg) { el.style.display = "none"; el.textContent = ""; return; }
+      el.textContent = msg;
+      el.style.display = "block";
+    }
+
+    function toast(msg, kind = "ok") {
+      const el = document.createElement("div");
+      el.className = `toast ${kind}`;
+      el.textContent = msg;
+      $("toasts").appendChild(el);
+      setTimeout(() => el.remove(), 3400);
+    }
+
+    function openModal(id) { $(id).classList.remove("hidden"); }
+    function closeModal(id) { $(id).classList.add("hidden"); }
+
     async function api(path, opts = {}) {
       const headers = Object.assign({}, opts.headers || {});
       const tok = getToken();
@@ -257,225 +1182,1015 @@
       if (!res.ok) {
         let detail = `${res.status} ${res.statusText}`;
         try { const body = await res.json(); if (body.detail) detail = body.detail; } catch {}
-        throw new Error(detail);
+        const err = new Error(detail);
+        err.status = res.status;
+        throw err;
       }
       return res.json();
     }
 
+    /* Theme */
+    function applyTheme(theme) {
+      document.documentElement.setAttribute("data-theme", theme);
+      localStorage.setItem(THEME_KEY, theme);
+    }
+    function initTheme() {
+      const saved = localStorage.getItem(THEME_KEY);
+      if (saved === "light" || saved === "dark") applyTheme(saved);
+      else applyTheme(window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+    }
+
+    /* Navigation */
+    const TAB_TITLES = {
+      search: "Who Owns?",
+      org: "Org Chart",
+      systems: "Systems Directory",
+      review: "Review Queue",
+    };
+    function switchTab(tab) {
+      state.activeTab = tab;
+      document.querySelectorAll(".nav-btn[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+      document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === `panel-${tab}`));
+      $("topbar-title").textContent = TAB_TITLES[tab] || "Org Atlas";
+      $("sidebar").classList.remove("open");
+    }
+
+    /* Health */
     async function loadHealth() {
       try {
         const h = await fetch("/health").then((r) => r.json());
-        els.healthPills.innerHTML = [
-          `storage: ${esc(h.storage)}`,
-          `search: ${esc(h.search)}`,
-          `embeddings: ${esc(h.embeddings)}`,
-          `auth: ${esc(h.auth)}`,
-        ].map((t) => `<span class="pill">${t}</span>`).join("");
+        $("health-status").textContent = `v${h.version}`;
+        $("health-status").className = "pill dot-ok";
+        $("health-pills").innerHTML = [
+          `storage:${h.storage}`,
+          `search:${h.search}`,
+          `emb:${h.embeddings}`,
+          `auth:${h.auth}`,
+        ].map((t) => `<span class="pill mono">${esc(t)}</span>`).join("");
       } catch {
-        els.healthPills.innerHTML = `<span class="pill stale">offline</span>`;
+        $("health-status").textContent = "offline";
+        $("health-status").className = "pill dot-err";
+        $("health-pills").innerHTML = "";
       }
     }
 
-    async function checkAuth() {
+    /* Auth */
+    function renderUserCard() {
+      if (!state.me) {
+        $("user-avatar").textContent = "?";
+        $("user-avatar").style.background = "var(--border-strong)";
+        $("user-name").textContent = "Not connected";
+        $("user-handle").textContent = "Click to enter token";
+        return;
+      }
+      const name = state.me.display_name || state.me.handle;
+      $("user-avatar").textContent = initials(name);
+      $("user-avatar").style.background = avatarColor(state.me.handle);
+      $("user-name").textContent = name;
+      $("user-handle").textContent = `@${state.me.handle} · ${state.me.provider}`;
+    }
+
+    async function checkAuth({ openOnFail = true } = {}) {
       try {
-        const me = await api("/api/me");
-        els.whoami.textContent = `Signed in as @${me.handle} (${me.provider})`;
+        state.me = await api("/api/me");
+        renderUserCard();
         showError("");
         return true;
       } catch (e) {
-        els.whoami.textContent = "";
-        showError(`Authentication needed: ${e.message}. Run "org-atlas token create --handle <you> --label ui" and paste the token above.`);
+        state.me = null;
+        renderUserCard();
+        showError(`Authentication needed: ${e.message}`);
+        $("auth-modal-msg").textContent = e.message;
+        if (openOnFail) openModal("auth-backdrop");
         return false;
       }
     }
 
+    /* Stats, People, Subjects */
+    async function loadStatsAndCatalog() {
+      try {
+        const [stats, peopleRes] = await Promise.all([
+          api("/api/stats"),
+          api("/api/people"),
+        ]);
+        state.stats = stats;
+        state.people = peopleRes.people || [];
+      } catch (e) {
+        // Fallback for older server missing /api/stats
+        const [peopleRes, allResp] = await Promise.all([
+          api("/api/people"),
+          api("/api/responsibilities?limit=200"),
+        ]);
+        state.people = peopleRes.people || [];
+        const items = allResp.items || [];
+        const teamsMap = {};
+        state.people.forEach((p) => { if (p.team) teamsMap[p.team] = (teamsMap[p.team] || 0) + 1; });
+        state.stats = {
+          people_count: state.people.length,
+          subjects_count: new Set(items.map((r) => r.subject_id)).size,
+          teams: Object.entries(teamsMap).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
+          responsibilities: {
+            total: items.length,
+            verified: items.filter((r) => r.status === "verified").length,
+            inferred: items.filter((r) => r.status === "inferred").length,
+            stale: items.filter((r) => r.status === "stale").length,
+          },
+        };
+      }
+
+      try {
+        const subRes = await api("/api/subjects");
+        state.subjects = subRes.subjects || [];
+      } catch {
+        // Fallback grouping from responsibilities
+        const allResp = await api("/api/responsibilities?limit=200");
+        const map = new Map();
+        (allResp.items || []).forEach((r) => {
+          if (!map.has(r.subject_id)) {
+            map.set(r.subject_id, {
+              id: r.subject_id, slug: r.subject_slug, name: r.subject_name, type: r.subject_type,
+              description: "", aliases: [], owner_count: 0, verified_count: 0, inferred_count: 0, stale_count: 0, owners: [],
+            });
+          }
+          const s = map.get(r.subject_id);
+          if (r.status === "verified") { s.verified_count++; s.owner_count++; }
+          else if (r.status === "inferred") { s.inferred_count++; s.owner_count++; }
+          else s.stale_count++;
+          s.owners.push({ person_handle: r.person_handle, person_name: r.person_name, relation: r.relation, status: r.status, confidence: r.confidence, latest_source: r.latest_source });
+        });
+        state.subjects = Array.from(map.values());
+      }
+
+      renderKpis();
+      renderTeamChips();
+      renderSuggestions();
+      renderSystems();
+    }
+
+    function renderKpis() {
+      const s = state.stats;
+      if (!s) return;
+      $("kpi-people").textContent = s.people_count;
+      $("nav-people-count").textContent = s.people_count;
+      $("kpi-teams").textContent = s.teams.length;
+      $("kpi-teams-sub").textContent = s.teams.length ? s.teams.slice(0, 3).map((t) => t.name).join(" · ") : "No teams assigned";
+      $("kpi-systems").textContent = s.subjects_count;
+      $("nav-systems-count").textContent = s.subjects_count;
+
+      const r = s.responsibilities || { total: 0, verified: 0, inferred: 0, stale: 0 };
+      const pct = r.total ? Math.round((r.verified / r.total) * 100) : 0;
+      $("kpi-health-val").textContent = `${pct}% verified`;
+      $("kpi-health-sub").textContent = `${r.verified} verified · ${r.inferred} inferred · ${r.stale} stale`;
+      $("seg-v").style.width = r.total ? `${(r.verified / r.total) * 100}%` : "0%";
+      $("seg-i").style.width = r.total ? `${(r.inferred / r.total) * 100}%` : "0%";
+      $("seg-s").style.width = r.total ? `${(r.stale / r.total) * 100}%` : "0%";
+    }
+
+    function renderTypeChips(containerId, activeVal, onSelect) {
+      const opts = ["", ...SUBJECT_TYPES];
+      $(containerId).innerHTML = opts.map((t) => {
+        const label = t || "All types";
+        return `<button class="chip ${activeVal === t ? "active" : ""}" type="button" data-val="${esc(t)}">${esc(label)}</button>`;
+      }).join("");
+      $(containerId).querySelectorAll(".chip").forEach((btn) => {
+        btn.addEventListener("click", () => onSelect(btn.dataset.val));
+      });
+    }
+
+    function renderSuggestions() {
+      const top = state.subjects.slice(0, 6);
+      if (!top.length) { $("quick-suggestions").innerHTML = ""; return; }
+      $("quick-suggestions").innerHTML = `<span class="muted" style="font-size:0.75rem;margin-right:2px;">Try:</span>` +
+        top.map((s) => `<button class="chip" type="button" data-q="${esc(s.name)}">${esc(s.name)}</button>`).join("");
+      $("quick-suggestions").querySelectorAll(".chip").forEach((b) => {
+        b.addEventListener("click", () => {
+          $("search-input").value = b.dataset.q;
+          runSearch();
+        });
+      });
+    }
+
+    /* Actions: Confirm & Flag Stale */
+    async function confirmResponsibility(id) {
+      try {
+        await api(`/api/responsibilities/${encodeURIComponent(id)}/confirm`, { method: "POST" });
+        toast("Responsibility confirmed as verified.");
+        await refreshAfterMutation();
+      } catch (e) {
+        toast(`Failed to confirm: ${e.message}`, "err");
+        showError(e.message);
+      }
+    }
+
+    function openStaleModal(id, label) {
+      state.staleTargetId = id;
+      $("stale-target-label").textContent = label || "";
+      $("stale-reason-input").value = "";
+      openModal("stale-backdrop");
+      setTimeout(() => $("stale-reason-input").focus(), 40);
+    }
+
+    async function submitFlagStale() {
+      const reason = $("stale-reason-input").value.trim();
+      if (reason.length < 2) {
+        toast("Please provide a short reason (at least 2 characters).", "err");
+        return;
+      }
+      const id = state.staleTargetId;
+      closeModal("stale-backdrop");
+      try {
+        await api(`/api/responsibilities/${encodeURIComponent(id)}/stale?reason=${encodeURIComponent(reason)}`, { method: "POST" });
+        toast("Flagged as stale (history preserved).");
+        await refreshAfterMutation();
+      } catch (e) {
+        toast(`Failed to flag stale: ${e.message}`, "err");
+        showError(e.message);
+      }
+    }
+
+    async function refreshAfterMutation() {
+      await Promise.all([loadStatsAndCatalog(), loadReviewQueue(), loadOrgChart()]);
+      if (state.activeTab === "search" && $("search-input").value.trim()) {
+        await runSearch();
+      }
+      if (state.selectedHandle) {
+        await loadProfile(state.selectedHandle, { switchToOrg: false });
+      }
+    }
+
+    /* Search Panel */
     async function runSearch() {
-      const q = els.searchInput.value.trim();
+      const q = $("search-input").value.trim();
       if (!q) return;
       try {
-        const params = new URLSearchParams({ q, limit: "15" });
-        if (els.searchType.value) params.set("subject_type", els.searchType.value);
+        const params = new URLSearchParams({
+          q,
+          limit: "20",
+          include_stale: $("include-stale-toggle").checked ? "true" : "false",
+        });
+        if (state.searchType) params.set("subject_type", state.searchType);
         const data = await api(`/api/search?${params}`);
         showError("");
         if (!data.results.length) {
-          els.searchResults.innerHTML = `<div class="empty">No matching responsibilities found for "${esc(q)}".</div>`;
+          $("search-results").innerHTML = `<div class="empty">No matching responsibilities found for "<strong>${esc(q)}</strong>".</div>`;
           return;
         }
-        els.searchResults.innerHTML = data.results.map((hit) => {
-          const r = hit.responsibility;
-          const p = hit.person;
-          const pct = Math.round((r.confidence || 0) * 100);
-          return `
-            <div class="card">
-              <div class="row">
-                <div>
-                  <strong>${esc(p.name)}</strong> <span class="muted">@${esc(p.handle)}${p.role ? " · " + esc(p.role) : ""}${p.team ? " · " + esc(p.team) : ""}</span>
+        $("search-results").innerHTML = `<div class="muted" style="margin-bottom:10px;">Showing <strong>${data.count}</strong> result${data.count === 1 ? "" : "s"} for "<strong>${esc(q)}</strong>"</div>` +
+          data.results.map((hit) => {
+            const r = hit.responsibility;
+            const p = hit.person;
+            const pct = Math.round((r.confidence || 0) * 100);
+            const ev = hit.recent_evidence || [];
+            return `
+              <div class="card">
+                <div class="row">
+                  <button class="hit-person-link" type="button" data-open-person="${esc(p.handle)}">
+                    ${avatarHtml(p.name, p.handle)}
+                    <span>
+                      <strong>${esc(p.name)}</strong>
+                      <span class="muted mono" style="font-size:0.78rem;">@${esc(p.handle)}</span>
+                      <div class="muted" style="font-size:0.78rem;">${esc([p.role, p.team].filter(Boolean).join(" · ") || "Team member")}</div>
+                    </span>
+                  </button>
+                  <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                    <span class="pill relation">${esc(r.relation)}</span>
+                    <span class="pill ${esc(r.status)}">${esc(r.status)}</span>
+                    ${r.latest_source ? `<span class="pill source">${esc(r.latest_source)}</span>` : ""}
+                    ${hit.is_stale && r.status !== "stale" ? `<span class="pill stale">aging</span>` : ""}
+                    <span class="pill mono num">${hit.score.toFixed(2)}</span>
+                  </div>
                 </div>
-                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-                  <span class="pill relation">${esc(r.relation)}</span>
-                  <span class="pill ${esc(r.status)}">${esc(r.status)}</span>
-                  <span class="muted">score ${hit.score.toFixed(2)}</span>
+                <div style="margin-top:11px;">
+                  <strong>${esc(hit.subject.name)}</strong>
+                  <span class="pill" style="margin-left:4px;">${esc(hit.subject.type)}</span>
+                  <div style="margin-top:4px;color:var(--text-2);">${esc(r.summary)}</div>
+                </div>
+                <div class="async-callout">
+                  <div>
+                    ${p.timezone ? `<strong>${esc(p.timezone)}</strong> · ` : ""}
+                    ${p.async_prefs ? esc(p.async_prefs) : `<span class="muted">No async preferences set</span>`}
+                  </div>
+                  <div class="muted num">
+                    Confidence ${pct}%
+                    <span class="confidence-bar"><span class="confidence-fill" style="width:${pct}%"></span></span>
+                    · ${r.evidence_count} evidence
+                  </div>
+                </div>
+                ${ev.length ? `
+                  <div class="evidence-strip">
+                    ${ev.slice(0, 2).map((e) => `
+                      <div class="evidence-line">
+                        <span class="pill source">${esc(e.source)}</span>
+                        <span>${esc(e.summary)}</span>
+                        ${e.reference_ref ? `<span class="mono" style="color:var(--accent);">${esc(e.reference_ref)}</span>` : ""}
+                        <span style="margin-left:auto;">${esc(shortDate(e.created_at))}</span>
+                      </div>
+                    `).join("")}
+                  </div>
+                ` : ""}
+                <div class="row" style="margin-top:10px;">
+                  <span class="muted" style="font-size:0.75rem;">${r.last_verified_at ? `Verified ${esc(shortDate(r.last_verified_at))}` : `Updated ${esc(shortDate(r.updated_at))}`}</span>
+                  <div style="display:flex;gap:6px;">
+                    ${r.status !== "verified" ? `<button class="btn btn-sm btn-confirm" type="button" data-confirm-id="${esc(r.id)}">Confirm</button>` : ""}
+                    ${r.status !== "stale" ? `<button class="btn btn-sm btn-danger" type="button" data-stale-id="${esc(r.id)}" data-stale-label="${esc(p.name + " → " + hit.subject.name)}">Flag stale</button>` : ""}
+                  </div>
                 </div>
               </div>
-              <div style="margin-top:8px;">
-                <strong>${esc(hit.subject.name)}</strong> <span class="muted">(${esc(hit.subject.type)})</span> — ${esc(r.summary)}
-              </div>
-              <div class="row muted" style="margin-top:10px;font-size:0.82rem;">
-                <div>
-                  Confidence ${pct}%
-                  <span class="confidence-bar"><span class="confidence-fill" style="width:${pct}%"></span></span>
-                  · ${r.evidence_count} evidence
-                </div>
-                <div>${p.timezone ? esc(p.timezone) + " · " : ""}${p.async_prefs ? esc(p.async_prefs) : ""}</div>
-              </div>
-            </div>
-          `;
-        }).join("");
+            `;
+          }).join("");
+
+        wireActionButtons($("search-results"));
       } catch (e) {
         showError(e.message);
       }
     }
 
-    function renderNodes(nodes, isRoot = false) {
-      if (!nodes || !nodes.length) return "";
-      return `<ul class="${isRoot ? "tree-root" : "tree"}">` + nodes.map((n) => `
-        <li class="tree-node">
-          <div class="person-card" data-handle="${esc(n.person.handle)}">
-            <div class="row">
-              <div><strong>${esc(n.person.name)}</strong> <span class="muted">@${esc(n.person.handle)}</span></div>
-              <span class="muted">${esc(n.person.team || "")}${n.person.timezone ? " · " + esc(n.person.timezone) : ""}</span>
-            </div>
-            ${n.person.role ? `<div class="muted">${esc(n.person.role)}</div>` : ""}
-            ${n.top_subjects.length ? `<div class="subjects">${n.top_subjects.map((s) => `<span class="pill">${esc(s)}</span>`).join("")}</div>` : ""}
-          </div>
-          ${renderNodes(n.reports, false)}
-        </li>
-      `).join("") + `</ul>`;
+    function wireActionButtons(container) {
+      container.querySelectorAll("[data-open-person]").forEach((el) => {
+        el.addEventListener("click", () => loadProfile(el.dataset.openPerson, { switchToOrg: true }));
+      });
+      container.querySelectorAll("[data-confirm-id]").forEach((btn) => {
+        btn.addEventListener("click", () => confirmResponsibility(btn.dataset.confirmId));
+      });
+      container.querySelectorAll("[data-stale-id]").forEach((btn) => {
+        btn.addEventListener("click", () => openStaleModal(btn.dataset.staleId, btn.dataset.staleLabel));
+      });
     }
 
-    async function loadOrgChart() {
-      try {
-        const params = new URLSearchParams();
-        if (els.teamFilter.value.trim()) params.set("team", els.teamFilter.value.trim());
-        const data = await api(`/api/org-chart?${params}`);
-        if (!data.roots.length) {
-          els.orgTree.innerHTML = `<div class="empty">No people found. Seed demo data with <code>org-atlas seed</code>.</div>`;
-          return;
-        }
-        els.orgTree.innerHTML = renderNodes(data.roots, true);
-        els.orgTree.querySelectorAll(".person-card").forEach((card) => {
-          card.addEventListener("click", () => loadProfile(card.dataset.handle));
+    /* Org Chart */
+    function renderTeamChips() {
+      const teams = state.stats?.teams || [];
+      $("org-team-chips").innerHTML =
+        `<button class="chip ${state.orgTeam === "" ? "active" : ""}" type="button" data-team="">All teams (${state.stats?.people_count ?? 0})</button>` +
+        teams.map((t) => `<button class="chip ${state.orgTeam === t.name ? "active" : ""}" type="button" data-team="${esc(t.name)}">${esc(t.name)} (${t.count})</button>`).join("");
+      $("org-team-chips").querySelectorAll(".chip").forEach((b) => {
+        b.addEventListener("click", () => {
+          state.orgTeam = b.dataset.team;
+          state.orgFocusRoot = null;
+          state.orgBreadcrumbs = [];
+          renderTeamChips();
+          loadOrgChart();
         });
+      });
+    }
+
+    function countSubtree(node) {
+      let total = 0;
+      for (const r of (node.reports || [])) {
+        total += 1 + countSubtree(r);
+      }
+      return total;
+    }
+
+    function nodeMatchesQuery(node, q) {
+      if (!q) return true;
+      const p = node.person;
+      const hay = [p.name, p.handle, p.role, p.team, ...(node.top_subjects || [])].join(" ").toLowerCase();
+      return hay.includes(q);
+    }
+
+    function collectHandlesAtDepth(nodes, depth, minCollapseDepth, set) {
+      for (const n of nodes) {
+        if ((n.reports || []).length && depth >= minCollapseDepth) {
+          set.add(n.person.handle);
+        }
+        collectHandlesAtDepth(n.reports || [], depth + 1, minCollapseDepth, set);
+      }
+    }
+
+    async function loadOrgChart({ resetCollapse = false } = {}) {
+      try {
+        const params = new URLSearchParams({ max_depth: "6" });
+        if (state.orgFocusRoot) params.set("root", state.orgFocusRoot);
+        else if (state.orgTeam) params.set("team", state.orgTeam);
+        const data = await api(`/api/org-chart?${params}`);
+        state.orgRoots = data.roots || [];
+        if (resetCollapse) {
+          state.collapsedHandles.clear();
+          collectHandlesAtDepth(state.orgRoots, 0, 2, state.collapsedHandles);
+        }
+        renderBreadcrumbs();
+        renderOrgTree();
       } catch (e) {
         showError(e.message);
       }
     }
 
-    async function loadProfile(handle) {
+    function renderBreadcrumbs() {
+      const el = $("org-breadcrumbs");
+      if (!state.orgFocusRoot) { el.classList.add("hidden"); return; }
+      el.classList.remove("hidden");
+      let html = `<button class="crumb" type="button" data-root="">All Org</button>`;
+      state.orgBreadcrumbs.forEach((b, idx) => {
+        const isLast = idx === state.orgBreadcrumbs.length - 1;
+        html += `<span class="muted">›</span>`;
+        if (isLast) html += `<span class="crumb-current">${esc(b.name)}</span>`;
+        else html += `<button class="crumb" type="button" data-root="${esc(b.handle)}" data-idx="${idx}">${esc(b.name)}</button>`;
+      });
+      el.innerHTML = html;
+      el.querySelectorAll(".crumb").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const root = btn.dataset.root;
+          if (!root) {
+            state.orgFocusRoot = null;
+            state.orgBreadcrumbs = [];
+          } else {
+            const idx = Number(btn.dataset.idx);
+            state.orgFocusRoot = root;
+            state.orgBreadcrumbs = state.orgBreadcrumbs.slice(0, idx + 1);
+          }
+          loadOrgChart({ resetCollapse: true });
+        });
+      });
+    }
+
+    function focusSubtree(handle, name) {
+      state.orgTeam = "";
+      state.orgFocusRoot = handle;
+      const existingIdx = state.orgBreadcrumbs.findIndex((b) => b.handle === handle);
+      if (existingIdx >= 0) state.orgBreadcrumbs = state.orgBreadcrumbs.slice(0, existingIdx + 1);
+      else state.orgBreadcrumbs.push({ handle, name: name || handle });
+      renderTeamChips();
+      loadOrgChart({ resetCollapse: true });
+    }
+
+    function renderOrgTree() {
+      const q = state.orgFilterText.trim().toLowerCase();
+      if (!state.orgRoots.length) {
+        $("org-tree").innerHTML = `<div class="empty">No people match this view. Try clearing filters or seeding demo data with <code class="mono">org-atlas seed</code>.</div>`;
+        return;
+      }
+
+      function renderBranch(nodes, isRoot) {
+        const rendered = nodes.map((n) => {
+          const reports = n.reports || [];
+          const hasChildren = reports.length > 0;
+          const selfMatch = nodeMatchesQuery(n, q);
+          const childHtml = hasChildren ? renderBranch(reports, false) : "";
+          if (q && !selfMatch && !childHtml) return "";
+
+          const isCollapsed = !q && state.collapsedHandles.has(n.person.handle);
+          const totalReports = countSubtree(n);
+          const selected = state.selectedHandle === n.person.handle;
+          return `
+            <li class="tree-node">
+              <div class="person-card ${selected ? "selected" : ""} ${q && !selfMatch ? "dimmed" : ""}">
+                <div class="person-head">
+                  <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+                    ${hasChildren
+                      ? `<button class="collapse-btn" type="button" data-toggle="${esc(n.person.handle)}" title="${isCollapsed ? "Expand" : "Collapse"}">${isCollapsed ? "▸" : "▾"}</button>`
+                      : `<span class="collapse-spacer"></span>`}
+                    <div class="person-main" data-person="${esc(n.person.handle)}">
+                      ${avatarHtml(n.person.name, n.person.handle, "avatar-sm")}
+                      <div class="person-text">
+                        <div class="person-title">${esc(n.person.name)} <span class="muted mono" style="font-size:0.74rem;font-weight:400;">@${esc(n.person.handle)}</span></div>
+                        <div class="person-role">${esc([n.person.role, n.person.team, n.person.timezone].filter(Boolean).join(" · "))}</div>
+                      </div>
+                    </div>
+                  </div>
+                  <div style="display:flex;gap:5px;align-items:center;flex-shrink:0;">
+                    ${hasChildren ? `<span class="pill num" title="${reports.length} direct, ${totalReports} total">${reports.length}${totalReports > reports.length ? ` / ${totalReports}` : ""}</span>` : ""}
+                    ${hasChildren ? `<button class="btn btn-sm btn-ghost focus-btn" type="button" data-focus="${esc(n.person.handle)}" data-focus-name="${esc(n.person.name)}" title="Focus subtree">Focus</button>` : ""}
+                  </div>
+                </div>
+                ${(n.top_subjects || []).length ? `<div class="subjects-row">${n.top_subjects.map((s) => `<span class="pill">${esc(s)}</span>`).join("")}</div>` : ""}
+              </div>
+              ${hasChildren && !isCollapsed ? childHtml : ""}
+            </li>
+          `;
+        }).filter(Boolean).join("");
+        return rendered ? `<ul class="${isRoot ? "tree-root" : "tree"}">${rendered}</ul>` : "";
+      }
+
+      const treeHtml = renderBranch(state.orgRoots, true);
+      $("org-tree").innerHTML = treeHtml || `<div class="empty">No matches for "<strong>${esc(state.orgFilterText)}</strong>".</div>`;
+
+      $("org-tree").querySelectorAll("[data-toggle]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const h = btn.dataset.toggle;
+          if (state.collapsedHandles.has(h)) state.collapsedHandles.delete(h);
+          else state.collapsedHandles.add(h);
+          renderOrgTree();
+        });
+      });
+      $("org-tree").querySelectorAll("[data-person]").forEach((el) => {
+        el.addEventListener("click", () => loadProfile(el.dataset.person, { switchToOrg: false }));
+      });
+      $("org-tree").querySelectorAll("[data-focus]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          focusSubtree(btn.dataset.focus, btn.dataset.focusName);
+        });
+      });
+    }
+
+    async function loadProfile(handle, { switchToOrg = false } = {}) {
+      if (switchToOrg) switchTab("org");
+      state.selectedHandle = handle;
+      renderOrgTree();
       try {
         const data = await api(`/api/people/${encodeURIComponent(handle)}`);
         const p = data.person;
-        els.profileDrawer.innerHTML = `
-          <h3 style="margin:0 0 4px;">${esc(p.name)}</h3>
-          <div class="muted">@${esc(p.handle)}${p.role ? " · " + esc(p.role) : ""}${p.team ? " · " + esc(p.team) : ""}</div>
-          ${p.timezone ? `<div style="margin-top:8px;"><strong>Timezone:</strong> ${esc(p.timezone)}</div>` : ""}
-          ${p.async_prefs ? `<div style="margin-top:4px;"><strong>Async prefs:</strong> ${esc(p.async_prefs)}</div>` : ""}
-          ${data.manager ? `<div style="margin-top:4px;"><strong>Manager:</strong> ${esc(data.manager.name)} (@${esc(data.manager.handle)})</div>` : ""}
-          <h4 style="margin:14px 0 8px;">Responsibilities (${data.responsibilities.length})</h4>
-          ${data.responsibilities.length ? data.responsibilities.map((r) => `
-            <div style="border-top:1px solid var(--border);padding-top:8px;margin-top:8px;">
-              <div class="row">
-                <strong>${esc(r.subject_name)}</strong>
-                <span><span class="pill relation">${esc(r.relation)}</span> <span class="pill ${esc(r.status)}">${esc(r.status)}</span></span>
-              </div>
-              <div class="muted" style="margin-top:4px;">${esc(r.summary)}</div>
+        $("profile-drawer").innerHTML = `
+          <div style="display:flex;gap:12px;align-items:center;">
+            ${avatarHtml(p.name, p.handle, "avatar-lg")}
+            <div style="min-width:0;flex:1;">
+              <h3 style="margin:0;font-size:1.1rem;letter-spacing:-0.015em;">${esc(p.name)}</h3>
+              <div class="muted mono" style="font-size:0.78rem;">@${esc(p.handle)}</div>
+              <div class="muted" style="font-size:0.82rem;">${esc([p.role, p.team].filter(Boolean).join(" · "))}</div>
             </div>
-          `).join("") : `<div class="muted">No responsibilities recorded yet.</div>`}
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px;">
+            <button class="btn btn-sm" type="button" id="copy-handle-btn">Copy @handle</button>
+            ${(data.direct_reports || []).length ? `<button class="btn btn-sm" type="button" id="drawer-focus-btn">Focus subtree</button>` : ""}
+          </div>
+          <div class="async-callout" style="margin-top:12px;">
+            <div>
+              ${p.timezone ? `<div><strong>Timezone:</strong> ${esc(p.timezone)}</div>` : ""}
+              <div><strong>Async prefs:</strong> ${p.async_prefs ? esc(p.async_prefs) : `<span class="muted">Not specified</span>`}</div>
+              ${p.email ? `<div class="muted mono" style="font-size:0.75rem;margin-top:2px;">${esc(p.email)}</div>` : ""}
+            </div>
+          </div>
+          ${(data.manager || (data.direct_reports || []).length) ? `
+            <div class="drawer-section">
+              <h4>Reporting</h4>
+              ${data.manager ? `
+                <div style="margin-bottom:8px;">
+                  <span class="muted" style="font-size:0.76rem;display:block;margin-bottom:4px;">Reports to</span>
+                  <button class="rel-link" type="button" data-open-person="${esc(data.manager.handle)}">
+                    ${avatarHtml(data.manager.name, data.manager.handle, "avatar-sm")}
+                    <span>${esc(data.manager.name)}</span>
+                  </button>
+                </div>
+              ` : ""}
+              ${(data.direct_reports || []).length ? `
+                <div>
+                  <span class="muted" style="font-size:0.76rem;display:block;margin-bottom:4px;">Direct reports (${data.direct_reports.length})</span>
+                  <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                    ${data.direct_reports.map((r) => `
+                      <button class="rel-link" type="button" data-open-person="${esc(r.handle)}">
+                        ${esc(r.name)}
+                      </button>
+                    `).join("")}
+                  </div>
+                </div>
+              ` : ""}
+            </div>
+          ` : ""}
+          <div class="drawer-section">
+            <h4>Responsibilities (${data.responsibilities.length})</h4>
+            ${data.responsibilities.length ? data.responsibilities.map((r) => `
+              <div style="padding:10px 0;border-bottom:1px solid var(--border);">
+                <div class="row" style="gap:6px;">
+                  <strong>${esc(r.subject_name)}</strong>
+                  <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                    <span class="pill relation">${esc(r.relation)}</span>
+                    <span class="pill ${esc(r.status)}">${esc(r.status)}</span>
+                    ${r.latest_source ? `<span class="pill source">${esc(r.latest_source)}</span>` : ""}
+                  </div>
+                </div>
+                <div class="muted" style="margin-top:4px;">${esc(r.summary)}</div>
+                <div class="row" style="margin-top:6px;">
+                  <span class="muted num" style="font-size:0.74rem;">${Math.round(r.confidence * 100)}% conf · ${r.evidence_count} evidence</span>
+                  <div style="display:flex;gap:4px;">
+                    ${r.status !== "verified" ? `<button class="btn btn-sm btn-confirm" type="button" data-confirm-id="${esc(r.id)}">Confirm</button>` : ""}
+                    ${r.status !== "stale" ? `<button class="btn btn-sm btn-danger" type="button" data-stale-id="${esc(r.id)}" data-stale-label="${esc(p.name + " → " + r.subject_name)}">Stale</button>` : ""}
+                  </div>
+                </div>
+              </div>
+            `).join("") : `<div class="muted">No responsibilities recorded yet.</div>`}
+          </div>
+          ${(data.recent_evidence || []).length ? `
+            <div class="drawer-section">
+              <h4>Recent Evidence</h4>
+              <div class="timeline">
+                ${data.recent_evidence.slice(0, 8).map((e) => `
+                  <div class="timeline-item">
+                    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                      <span class="pill source">${esc(e.source)}</span>
+                      <span class="muted">${esc(shortDate(e.created_at))}</span>
+                      ${e.reference_ref ? `<span class="mono" style="font-size:0.72rem;color:var(--accent);">${esc(e.reference_ref)}</span>` : ""}
+                    </div>
+                    <div style="margin-top:3px;color:var(--text-2);">${esc(e.summary)}</div>
+                  </div>
+                `).join("")}
+              </div>
+            </div>
+          ` : ""}
         `;
+
+        $("copy-handle-btn").addEventListener("click", async () => {
+          try { await navigator.clipboard.writeText(`@${p.handle}`); toast(`Copied @${p.handle}`); }
+          catch { toast(`@${p.handle}`); }
+        });
+        const focusBtn = $("drawer-focus-btn");
+        if (focusBtn) focusBtn.addEventListener("click", () => focusSubtree(p.handle, p.name));
+        wireActionButtons($("profile-drawer"));
       } catch (e) {
         showError(e.message);
       }
     }
 
+    /* Systems Directory */
+    function renderSystems() {
+      renderTypeChips("systems-type-chips", state.systemsType, (val) => {
+        state.systemsType = val;
+        renderSystems();
+      });
+      const q = state.systemsQuery.trim().toLowerCase();
+      const filtered = state.subjects.filter((s) => {
+        if (state.systemsType && s.type !== state.systemsType) return false;
+        if (state.systemsHealth === "verified" && s.verified_count === 0) return false;
+        if (state.systemsHealth === "inferred" && s.inferred_count === 0) return false;
+        if (state.systemsHealth === "stale" && s.stale_count === 0) return false;
+        if (q) {
+          const hay = [s.name, s.slug, s.description, ...(s.aliases || [])].join(" ").toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      if (!filtered.length) {
+        $("systems-grid").innerHTML = `<div class="empty" style="grid-column:1/-1;">No systems match the current filters.</div>`;
+        return;
+      }
+      $("systems-grid").innerHTML = filtered.map((s) => `
+        <div class="system-card">
+          <div class="row" style="align-items:flex-start;">
+            <div style="min-width:0;">
+              <div style="font-weight:700;font-size:0.98rem;">${esc(s.name)}</div>
+              <div class="muted mono" style="font-size:0.72rem;">${esc(s.slug)}</div>
+            </div>
+            <span class="pill relation">${esc(s.type)}</span>
+          </div>
+          ${s.description ? `<div class="muted" style="font-size:0.83rem;">${esc(s.description)}</div>` : ""}
+          ${(s.aliases || []).length ? `<div class="chips">${s.aliases.map((a) => `<span class="pill">${esc(a)}</span>`).join("")}</div>` : ""}
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            ${s.verified_count ? `<span class="pill verified num">${s.verified_count} verified</span>` : ""}
+            ${s.inferred_count ? `<span class="pill inferred num">${s.inferred_count} inferred</span>` : ""}
+            ${s.stale_count ? `<span class="pill stale num">${s.stale_count} stale</span>` : ""}
+          </div>
+          <div class="owner-chips">
+            ${(s.owners || []).map((o) => `
+              <button class="owner-chip" type="button" data-open-person="${esc(o.person_handle)}" title="${esc(o.relation)} · ${esc(o.status)}">
+                ${avatarHtml(o.person_name, o.person_handle, "avatar-sm")}
+                <span>${esc(o.person_name)}</span>
+              </button>
+            `).join("")}
+            ${!(s.owners || []).length ? `<span class="muted" style="font-size:0.78rem;">No owners recorded</span>` : ""}
+          </div>
+          <div class="row" style="margin-top:auto;padding-top:6px;">
+            <span class="muted num" style="font-size:0.75rem;">${s.owner_count} active edge${s.owner_count === 1 ? "" : "s"}</span>
+            <button class="btn btn-sm" type="button" data-lookup="${esc(s.name)}">View owners →</button>
+          </div>
+        </div>
+      `).join("");
+
+      wireActionButtons($("systems-grid"));
+      $("systems-grid").querySelectorAll("[data-lookup]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          $("search-input").value = btn.dataset.lookup;
+          switchTab("search");
+          runSearch();
+        });
+      });
+    }
+
+    /* Review Queue */
     async function loadReviewQueue() {
       try {
-        const data = await api("/api/responsibilities?status=inferred&limit=100");
-        els.reviewCount.textContent = String(data.count);
-        if (!data.items.length) {
-          els.reviewList.innerHTML = `<div class="empty">All caught up — no inferred responsibilities awaiting review.</div>`;
-          return;
-        }
-        els.reviewList.innerHTML = data.items.map((r) => `
-          <div class="card">
-            <div class="row">
-              <div>
-                <strong>${esc(r.person_name)}</strong> <span class="muted">@${esc(r.person_handle)}</span>
-                → <strong>${esc(r.subject_name)}</strong>
-                <span class="pill relation">${esc(r.relation)}</span>
-                <span class="pill inferred">inferred · ${Math.round(r.confidence * 100)}%</span>
-              </div>
-              <div style="display:flex;gap:6px;">
-                <button class="confirm" data-confirm="${esc(r.id)}">Confirm</button>
-                <button class="danger" data-stale="${esc(r.id)}">Flag stale</button>
-              </div>
-            </div>
-            <div class="muted" style="margin-top:8px;">${esc(r.summary)}</div>
-            <div class="muted" style="margin-top:6px;font-size:0.78rem;">Evidence count: ${r.evidence_count}</div>
-          </div>
-        `).join("");
-
-        els.reviewList.querySelectorAll("[data-confirm]").forEach((btn) => {
-          btn.addEventListener("click", async () => {
-            await api(`/api/responsibilities/${encodeURIComponent(btn.dataset.confirm)}/confirm`, { method: "POST" });
-            loadReviewQueue();
-            loadOrgChart();
-          });
-        });
-        els.reviewList.querySelectorAll("[data-stale]").forEach((btn) => {
-          btn.addEventListener("click", async () => {
-            const reason = window.prompt("Reason for flagging as stale:", "Outdated ownership");
-            if (!reason) return;
-            await api(`/api/responsibilities/${encodeURIComponent(btn.dataset.stale)}/stale?reason=${encodeURIComponent(reason)}`, { method: "POST" });
-            loadReviewQueue();
-            loadOrgChart();
-          });
-        });
+        const data = await api("/api/responsibilities?status=inferred&limit=200");
+        state.reviewItems = data.items || [];
+        $("review-count").textContent = String(data.count ?? state.reviewItems.length);
+        renderReviewQueue();
       } catch (e) {
         showError(e.message);
       }
     }
 
-    // Tabs
-    document.querySelectorAll(".tab").forEach((tab) => {
-      tab.addEventListener("click", () => {
-        document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
-        document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
-        tab.classList.add("active");
-        document.getElementById(`panel-${tab.dataset.tab}`).classList.add("active");
+    function renderReviewQueue() {
+      const counts = {};
+      state.reviewItems.forEach((r) => {
+        const src = r.latest_source || "unknown";
+        counts[src] = (counts[src] || 0) + 1;
       });
-    });
+      const sources = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+      $("review-source-chips").innerHTML =
+        `<button class="chip ${state.reviewSource === "" ? "active" : ""}" type="button" data-src="">All sources (${state.reviewItems.length})</button>` +
+        sources.map(([src, cnt]) => `<button class="chip mono ${state.reviewSource === src ? "active" : ""}" type="button" data-src="${esc(src)}">${esc(src)} (${cnt})</button>`).join("");
+      $("review-source-chips").querySelectorAll(".chip").forEach((b) => {
+        b.addEventListener("click", () => { state.reviewSource = b.dataset.src; renderReviewQueue(); });
+      });
 
-    // Events
-    document.getElementById("save-token-btn").addEventListener("click", async () => {
-      localStorage.setItem(TOKEN_KEY, els.tokenInput.value.trim());
-      if (await checkAuth()) { loadOrgChart(); loadReviewQueue(); }
-    });
-    document.getElementById("clear-token-btn").addEventListener("click", () => {
-      localStorage.removeItem(TOKEN_KEY);
-      els.tokenInput.value = "";
-      checkAuth();
-    });
-    document.getElementById("search-btn").addEventListener("click", runSearch);
-    els.searchInput.addEventListener("keydown", (e) => { if (e.key === "Enter") runSearch(); });
-    document.getElementById("refresh-org-btn").addEventListener("click", loadOrgChart);
-    document.getElementById("refresh-review-btn").addEventListener("click", loadReviewQueue);
+      const q = state.reviewQuery.trim().toLowerCase();
+      const filtered = state.reviewItems.filter((r) => {
+        if (state.reviewSource && (r.latest_source || "unknown") !== state.reviewSource) return false;
+        if (q) {
+          const hay = [r.person_name, r.person_handle, r.subject_name, r.summary, r.latest_source].join(" ").toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
 
-    // Boot
+      if (!filtered.length) {
+        $("review-list").innerHTML = `<div class="empty">${state.reviewItems.length ? "No pending entries match your filter." : "All caught up — no inferred responsibilities awaiting review."}</div>`;
+        return;
+      }
+
+      $("review-list").innerHTML = filtered.map((r) => {
+        const pct = Math.round((r.confidence || 0) * 100);
+        return `
+          <div class="card">
+            <div class="row">
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <button class="hit-person-link" type="button" data-open-person="${esc(r.person_handle)}">
+                  ${avatarHtml(r.person_name, r.person_handle, "avatar-sm")}
+                  <strong>${esc(r.person_name)}</strong>
+                </button>
+                <span class="muted">→</span>
+                <strong>${esc(r.subject_name)}</strong>
+                <span class="pill relation">${esc(r.relation)}</span>
+                <span class="pill inferred">inferred · ${pct}%</span>
+                ${r.latest_source ? `<span class="pill source">${esc(r.latest_source)}</span>` : ""}
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button class="btn btn-sm btn-confirm" type="button" data-confirm-id="${esc(r.id)}">Confirm</button>
+                <button class="btn btn-sm btn-danger" type="button" data-stale-id="${esc(r.id)}" data-stale-label="${esc(r.person_name + " → " + r.subject_name)}">Flag stale</button>
+              </div>
+            </div>
+            <div style="margin-top:8px;color:var(--text-2);">${esc(r.summary)}</div>
+            <div class="row muted" style="margin-top:8px;font-size:0.78rem;">
+              <div class="num">
+                Confidence ${pct}%
+                <span class="confidence-bar"><span class="confidence-fill" style="width:${pct}%"></span></span>
+                · ${r.evidence_count} evidence
+              </div>
+              <span>Updated ${esc(shortDate(r.updated_at))}</span>
+            </div>
+          </div>
+        `;
+      }).join("");
+      wireActionButtons($("review-list"));
+    }
+
+    /* Command Palette */
+    function openCommandPalette() {
+      $("cmd-input").value = "";
+      openModal("cmd-backdrop");
+      renderCommandList("");
+      setTimeout(() => $("cmd-input").focus(), 20);
+    }
+
+    function renderCommandList(query) {
+      const q = query.trim().toLowerCase();
+      const items = [];
+
+      const actions = [
+        { group: "Actions", label: "Who Owns? search", sub: "Hybrid ownership lookup", run: () => { switchTab("search"); setTimeout(() => $("search-input").focus(), 30); } },
+        { group: "Actions", label: "Open Org Chart", sub: "Browse reporting hierarchy", run: () => switchTab("org") },
+        { group: "Actions", label: "Browse Systems Directory", sub: "All services, repos & domains", run: () => switchTab("systems") },
+        { group: "Actions", label: "Open Review Queue", sub: `${state.reviewItems.length} pending inferred`, run: () => switchTab("review") },
+        { group: "Actions", label: "Propose Responsibility Update", sub: "Record a new inferred edge", run: () => openModal("propose-backdrop") },
+        { group: "Actions", label: "Switch Account / Bearer Token", sub: state.me ? `Currently @${state.me.handle}` : "Not connected", run: () => openModal("auth-backdrop") },
+      ].filter((a) => !q || (a.label + " " + a.sub).toLowerCase().includes(q));
+      items.push(...actions);
+
+      const teams = (state.stats?.teams || [])
+        .filter((t) => !q || t.name.toLowerCase().includes(q))
+        .slice(0, 6)
+        .map((t) => ({
+          group: "Teams",
+          label: t.name,
+          sub: `${t.count} member${t.count === 1 ? "" : "s"}`,
+          run: () => {
+            state.orgTeam = t.name;
+            state.orgFocusRoot = null;
+            state.orgBreadcrumbs = [];
+            renderTeamChips();
+            switchTab("org");
+            loadOrgChart({ resetCollapse: true });
+          },
+        }));
+      items.push(...teams);
+
+      const people = state.people
+        .filter((p) => !q || [p.name, p.handle, p.role, p.team].join(" ").toLowerCase().includes(q))
+        .slice(0, 8)
+        .map((p) => ({
+          group: "People",
+          label: p.name,
+          sub: `@${p.handle}${p.team ? " · " + p.team : ""}`,
+          run: () => loadProfile(p.handle, { switchToOrg: true }),
+        }));
+      items.push(...people);
+
+      const systems = state.subjects
+        .filter((s) => !q || [s.name, s.slug, s.type, ...(s.aliases || [])].join(" ").toLowerCase().includes(q))
+        .slice(0, 8)
+        .map((s) => ({
+          group: "Systems",
+          label: s.name,
+          sub: `${s.type} · ${s.owner_count} active edge${s.owner_count === 1 ? "" : "s"}`,
+          run: () => { $("search-input").value = s.name; switchTab("search"); runSearch(); },
+        }));
+      items.push(...systems);
+
+      state.cmdItems = items;
+      state.cmdIndex = 0;
+
+      if (!items.length) {
+        $("cmd-list").innerHTML = `<div class="muted" style="padding:20px;text-align:center;">No matches for "${esc(query)}"</div>`;
+        return;
+      }
+
+      let lastGroup = "";
+      $("cmd-list").innerHTML = items.map((it, idx) => {
+        let head = "";
+        if (it.group !== lastGroup) { lastGroup = it.group; head = `<div class="cmd-group-label">${esc(it.group)}</div>`; }
+        return `${head}<button class="cmd-item ${idx === 0 ? "active" : ""}" type="button" data-idx="${idx}"><span>${esc(it.label)}</span><span class="cmd-item-sub">${esc(it.sub)}</span></button>`;
+      }).join("");
+      $("cmd-list").querySelectorAll(".cmd-item").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          closeModal("cmd-backdrop");
+          items[Number(btn.dataset.idx)].run();
+        });
+      });
+    }
+
+    function updateCmdActive() {
+      $("cmd-list").querySelectorAll(".cmd-item").forEach((el, idx) => {
+        el.classList.toggle("active", idx === state.cmdIndex);
+        if (idx === state.cmdIndex) el.scrollIntoView({ block: "nearest" });
+      });
+    }
+
+    /* Propose Responsibility */
+    async function submitProposal() {
+      const subject = $("prop-subject").value.trim();
+      const summary = $("prop-summary").value.trim();
+      if (!subject || !summary) {
+        toast("Subject and summary are required.", "err");
+        return;
+      }
+      const payload = {
+        subject_name: subject,
+        subject_type: $("prop-type").value,
+        relation: $("prop-relation").value,
+        summary,
+        source: "web_ui",
+        reference_ref: $("prop-ref").value.trim() || null,
+        person_handle: $("prop-handle").value.trim() || null,
+      };
+      try {
+        await api("/api/responsibilities", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        closeModal("propose-backdrop");
+        $("prop-subject").value = "";
+        $("prop-summary").value = "";
+        $("prop-ref").value = "";
+        $("prop-handle").value = "";
+        toast("Proposed as inferred (source: web_ui).");
+        await refreshAfterMutation();
+      } catch (e) {
+        toast(`Failed to submit: ${e.message}`, "err");
+      }
+    }
+
+    /* Boot & Events */
+    async function loadAllData() {
+      await Promise.all([loadStatsAndCatalog(), loadOrgChart({ resetCollapse: true }), loadReviewQueue()]);
+    }
+
+    function bindEvents() {
+      document.querySelectorAll(".nav-btn[data-tab]").forEach((btn) => {
+        btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+      });
+      document.querySelectorAll("[data-kpi-tab]").forEach((card) => {
+        card.addEventListener("click", () => switchTab(card.dataset.kpiTab));
+      });
+      document.querySelectorAll("[data-close-modal]").forEach((btn) => {
+        btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
+      });
+      document.querySelectorAll(".modal-backdrop").forEach((bd) => {
+        bd.addEventListener("click", (e) => { if (e.target === bd) bd.classList.add("hidden"); });
+      });
+
+      $("mobile-menu-btn").addEventListener("click", () => $("sidebar").classList.toggle("open"));
+      $("theme-toggle-btn").addEventListener("click", () => {
+        const cur = document.documentElement.getAttribute("data-theme");
+        applyTheme(cur === "light" ? "dark" : "light");
+      });
+      $("refresh-all-btn").addEventListener("click", async () => {
+        if (await checkAuth({ openOnFail: false })) {
+          await loadAllData();
+          toast("Refreshed organization data.");
+        }
+      });
+
+      $("open-auth-btn").addEventListener("click", () => {
+        $("token-input").value = getToken();
+        $("auth-modal-msg").textContent = state.me ? `Currently signed in as @${state.me.handle}.` : "";
+        openModal("auth-backdrop");
+        setTimeout(() => $("token-input").focus(), 30);
+      });
+      $("save-token-btn").addEventListener("click", async () => {
+        localStorage.setItem(TOKEN_KEY, $("token-input").value.trim());
+        if (await checkAuth({ openOnFail: false })) {
+          closeModal("auth-backdrop");
+          await loadAllData();
+          toast(`Connected as @${state.me.handle}`);
+        } else {
+          $("auth-modal-msg").textContent = "Invalid or missing token — please check and try again.";
+        }
+      });
+      $("clear-token-btn").addEventListener("click", () => {
+        localStorage.removeItem(TOKEN_KEY);
+        $("token-input").value = "";
+        state.me = null;
+        renderUserCard();
+        toast("Signed out from this browser.");
+      });
+
+      $("open-propose-btn").addEventListener("click", () => openModal("propose-backdrop"));
+      $("submit-propose-btn").addEventListener("click", submitProposal);
+
+      document.querySelectorAll(".stale-preset").forEach((btn) => {
+        btn.addEventListener("click", () => { $("stale-reason-input").value = btn.dataset.reason; });
+      });
+      $("confirm-stale-btn").addEventListener("click", submitFlagStale);
+
+      $("search-btn").addEventListener("click", runSearch);
+      $("search-input").addEventListener("keydown", (e) => { if (e.key === "Enter") runSearch(); });
+      $("include-stale-toggle").addEventListener("change", () => { if ($("search-input").value.trim()) runSearch(); });
+
+      $("org-quick-filter").addEventListener("input", (e) => { state.orgFilterText = e.target.value; renderOrgTree(); });
+      $("org-expand-all-btn").addEventListener("click", () => { state.collapsedHandles.clear(); renderOrgTree(); });
+      $("org-collapse-btn").addEventListener("click", () => {
+        state.collapsedHandles.clear();
+        collectHandlesAtDepth(state.orgRoots, 0, 2, state.collapsedHandles);
+        renderOrgTree();
+      });
+      $("refresh-org-btn").addEventListener("click", () => loadOrgChart());
+
+      $("systems-search").addEventListener("input", (e) => { state.systemsQuery = e.target.value; renderSystems(); });
+      $("systems-health-filter").addEventListener("change", (e) => { state.systemsHealth = e.target.value; renderSystems(); });
+
+      $("review-search").addEventListener("input", (e) => { state.reviewQuery = e.target.value; renderReviewQueue(); });
+      $("refresh-review-btn").addEventListener("click", loadReviewQueue);
+
+      $("open-cmd-btn").addEventListener("click", openCommandPalette);
+      $("topbar-cmd-btn").addEventListener("click", openCommandPalette);
+      $("cmd-input").addEventListener("input", (e) => renderCommandList(e.target.value));
+      $("cmd-input").addEventListener("keydown", (e) => {
+        if (!state.cmdItems.length) return;
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          state.cmdIndex = (state.cmdIndex + 1) % state.cmdItems.length;
+          updateCmdActive();
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          state.cmdIndex = (state.cmdIndex - 1 + state.cmdItems.length) % state.cmdItems.length;
+          updateCmdActive();
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          closeModal("cmd-backdrop");
+          state.cmdItems[state.cmdIndex].run();
+        }
+      });
+
+      document.addEventListener("keydown", (e) => {
+        const tag = (e.target && e.target.tagName || "").toLowerCase();
+        const inField = tag === "input" || tag === "textarea" || tag === "select";
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+          e.preventDefault();
+          openCommandPalette();
+        } else if (e.key === "/" && !inField && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          openCommandPalette();
+        } else if (e.key === "Escape") {
+          ["cmd-backdrop", "auth-backdrop", "stale-backdrop", "propose-backdrop"].forEach(closeModal);
+        }
+      });
+    }
+
+    function renderSearchTypeChips() {
+      renderTypeChips("search-type-chips", state.searchType, (val) => {
+        state.searchType = val;
+        renderSearchTypeChips();
+        if ($("search-input").value.trim()) runSearch();
+      });
+    }
+
     (async () => {
-      els.tokenInput.value = getToken();
+      initTheme();
+      bindEvents();
+      renderSearchTypeChips();
       await loadHealth();
-      if (await checkAuth()) {
-        await Promise.all([loadOrgChart(), loadReviewQueue()]);
+      if (await checkAuth({ openOnFail: true })) {
+        await loadAllData();
       }
     })();
   </script>

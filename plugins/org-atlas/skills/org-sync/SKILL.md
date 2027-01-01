@@ -18,6 +18,7 @@ Use the `org-atlas-server` MCP tools to help the user collaborate asynchronously
 - After finishing a meaningful task (fixing a bug, designing a feature, reviewing or refactoring a service), call `propose_responsibility(...)` to record what the user worked on.
 - Keep `summary` short (1–2 sentences) describing **responsibility and domain**, never raw source code, credentials, tokens, or private customer data.
 - Pass a concise `reference_ref` when available (e.g., `pr#412`, `repo/service-name`, or `ticket-123`).
+- When prompted by the pre-push hook before a `git push`, pass `source="agent_pre_push"` to `propose_responsibility` so reviewers can distinguish agent pre-push summaries from other inferred updates.
 - Agent updates are always recorded as `inferred`. Do not call `confirm_responsibility` unless the user explicitly asks to verify an entry.
 
 ## Keeping the map fresh
