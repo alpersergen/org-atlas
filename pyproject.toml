@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "org-atlas"
-version = "0.2.1"
+version = "0.2.2"
 description = "Self-hostable MCP server and Python package for async org responsibility mapping, ownership discovery, and agent-contributed team knowledge."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -102,6 +102,8 @@ include = [
     "/src",
     "/tests",
     "/plugins",
+    "/docs",
+    "/.pre-commit-hooks.yaml",
     "/README.md",
     "/LICENSE",
     "/pyproject.toml",
