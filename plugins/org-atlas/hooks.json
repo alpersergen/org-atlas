@@ -15,7 +15,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": ".*propose_responsibility.*|run_command",
+        "matcher": ".*(propose_responsibility|record_decision|propose_interaction).*|run_command",
         "hooks": [
           {
             "type": "command",

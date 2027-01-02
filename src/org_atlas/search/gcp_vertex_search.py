@@ -10,36 +10,17 @@ Supports:
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
 from typing import Any
 
 import httpx
 
 from org_atlas.config import Settings
 from org_atlas.embeddings.base import EmbeddingProvider
-from org_atlas.models import (
-    Person,
-    RelationType,
-    Responsibility,
-    ResponsibilityStatus,
-    SearchHit,
-    Subject,
-    SubjectType,
-    utc_now,
-)
-from org_atlas.search.base import SearchDocument
+from org_atlas.models import RelationType, SearchHit, SubjectType, utc_now
+from org_atlas.search.base import SearchDocument, build_search_hit
 from org_atlas.storage.base import OrgStore
 
 _GCP_CLOUD_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
-
-
-def _parse_dt(raw: str | None) -> datetime | None:
-    if not raw:
-        return None
-    dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt
 
 
 class GcpVertexSearchIndex:
@@ -137,11 +118,14 @@ class GcpVertexSearchIndex:
         self,
         *,
         subject_type: SubjectType | None,
+        relation: RelationType | None,
         include_stale: bool,
     ) -> str | None:
         clauses: list[str] = []
         if subject_type:
             clauses.append(f'subject_type: ANY("{subject_type.value}")')
+        if relation:
+            clauses.append(f'relation: ANY("{relation.value}")')
         if not include_stale:
             clauses.append('NOT status: ANY("stale")')
         return " AND ".join(clauses) if clauses else None
@@ -152,6 +136,7 @@ class GcpVertexSearchIndex:
         *,
         limit: int = 10,
         subject_type: SubjectType | None = None,
+        relation: RelationType | None = None,
         include_stale: bool = True,
     ) -> list[SearchHit]:
         url = (
@@ -165,7 +150,11 @@ class GcpVertexSearchIndex:
             "queryExpansionSpec": {"condition": "AUTO"},
             "spellCorrectionSpec": {"mode": "AUTO"},
         }
-        expr = self._build_filter(subject_type=subject_type, include_stale=include_stale)
+        expr = self._build_filter(
+            subject_type=subject_type,
+            relation=relation,
+            include_stale=include_stale,
+        )
         if expr:
             body["filter"] = expr
 
@@ -173,7 +162,6 @@ class GcpVertexSearchIndex:
         resp.raise_for_status()
 
         now = utc_now()
-        stale_days = max(1, self.settings.stale_after_days)
         hits: list[SearchHit] = []
         results = resp.json().get("results", [])
         total = max(len(results), 1)
@@ -188,61 +176,16 @@ class GcpVertexSearchIndex:
             if score == 0.0:
                 score = round(1.0 - (rank_idx / (total + 1)), 4)
 
-            status = ResponsibilityStatus(src.get("status", "inferred"))
-            updated_at = _parse_dt(src.get("updated_at")) or now
-            last_verified_at = _parse_dt(src.get("last_verified_at"))
-            anchor = last_verified_at or updated_at
-            age_days = max(0.0, (now - anchor).total_seconds() / 86400.0)
-            is_stale = status == ResponsibilityStatus.STALE or age_days > stale_days
-            freshness = max(0.35, 1.0 - (age_days / (stale_days * 2.5)))
-
-            person = (
-                self.store.get_person(src["person_handle"]) if self.store else None
-            ) or Person(
-                id=src.get("person_id") or src["person_handle"],
-                handle=src["person_handle"],
-                name=src.get("person_name") or src["person_handle"],
-                role=src.get("person_role") or None,
-                team=src.get("person_team") or None,
-                timezone=src.get("person_timezone") or None,
-                async_prefs=src.get("person_async_prefs") or None,
-            )
-            subject = Subject(
-                id=src.get("subject_id") or src["subject_slug"],
-                slug=src["subject_slug"],
-                name=src["subject_name"],
-                type=SubjectType(src.get("subject_type", "domain")),
-                description=src.get("subject_description") or "",
-                aliases=src.get("subject_aliases") or [],
-            )
-            responsibility = Responsibility(
-                id=src.get("id") or doc_obj.get("id", ""),
-                person_id=person.id,
-                person_handle=person.handle,
-                person_name=person.name,
-                subject_id=subject.id,
-                subject_slug=subject.slug,
-                subject_name=subject.name,
-                subject_type=subject.type,
-                relation=RelationType(src.get("relation", "knows")),
-                summary=src.get("summary", ""),
-                confidence=float(src.get("confidence", 0.55)),
-                status=status,
-                evidence_count=int(src.get("evidence_count", 0)),
-                last_verified_at=last_verified_at,
-                updated_at=updated_at,
-            )
             hits.append(
-                SearchHit(
-                    score=round(score, 4),
-                    keyword_score=round(score, 4),
-                    semantic_score=round(score, 4),
-                    freshness_factor=round(freshness, 4),
-                    is_stale=is_stale,
-                    responsibility=responsibility,
-                    person=person,
-                    subject=subject,
-                    recent_evidence=[],
+                build_search_hit(
+                    src,
+                    doc_id=src.get("id") or doc_obj.get("id", ""),
+                    score=score,
+                    keyword_score=score,
+                    semantic_score=score,
+                    stale_after_days=self.settings.stale_after_days,
+                    store=self.store,
+                    now=now,
                 )
             )
         return hits

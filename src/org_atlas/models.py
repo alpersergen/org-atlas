@@ -27,6 +27,7 @@ class SubjectType(str, Enum):
 class RelationType(str, Enum):
     OWNS = "owns"
     MAINTAINS = "maintains"
+    GRANTS_ACCESS = "grants_access"
     KNOWS = "knows"
     REVIEWS = "reviews"
     ESCALATION = "escalation"
@@ -79,6 +80,8 @@ class Subject(BaseModel):
     type: SubjectType = SubjectType.DOMAIN
     description: str = ""
     aliases: list[str] = Field(default_factory=list)
+    access_request_url: str | None = None
+    approval_group: str | None = None
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
 
@@ -160,3 +163,80 @@ class ApiTokenRecord(BaseModel):
     revoked: bool = False
     created_at: datetime = Field(default_factory=utc_now)
     last_used_at: datetime | None = None
+
+
+class DecisionStatus(str, Enum):
+    PROPOSED = "proposed"
+    ACCEPTED = "accepted"
+    DEPRECATED = "deprecated"
+    SUPERSEDED = "superseded"
+
+
+class DecisionRecord(BaseModel):
+    """Structured Architectural Decision Record (ADR) attached to a subject."""
+
+    id: str
+    subject_id: str
+    subject_slug: str
+    subject_name: str
+    adr_key: str
+    title: str
+    status: DecisionStatus = DecisionStatus.PROPOSED
+    context: str
+    decision: str
+    consequences: str = ""
+    author_handle: str | None = None
+    source: str = "agent_update"
+    source_path: str | None = None
+    source_url: str | None = None
+    decided_at: str | None = None
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class InteractionType(str, Enum):
+    CALLS = "calls"
+    PUBLISHES_TO = "publishes_to"
+    CONSUMES_FROM = "consumes_from"
+    DEPENDS_ON = "depends_on"
+    READS_FROM = "reads_from"
+    WRITES_TO = "writes_to"
+    PART_OF = "part_of"
+
+
+class SubjectInteraction(BaseModel):
+    """Directed interaction edge between two subjects (repos, services, projects)."""
+
+    id: str
+    source_subject_id: str
+    source_subject_slug: str
+    source_subject_name: str
+    target_subject_id: str
+    target_subject_slug: str
+    target_subject_name: str
+    relation: InteractionType
+    protocol: str | None = None
+    summary: str
+    status: ResponsibilityStatus = ResponsibilityStatus.INFERRED
+    confidence: float = Field(ge=0.0, le=1.0, default=0.55)
+    source: str = "agent_update"
+    reference_ref: str | None = None
+    created_by: str
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class ConnectedSystem(BaseModel):
+    """Connected subject along with its interaction edge and top active owners."""
+
+    interaction: SubjectInteraction
+    subject: Subject
+    top_owners: list[str] = Field(default_factory=list)
+
+
+class SystemTopology(BaseModel):
+    """Upstream and downstream interactions for a single subject."""
+
+    subject: Subject
+    upstream: list[ConnectedSystem] = Field(default_factory=list)
+    downstream: list[ConnectedSystem] = Field(default_factory=list)

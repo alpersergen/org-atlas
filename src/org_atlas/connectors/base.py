@@ -7,7 +7,7 @@ from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
 
-from org_atlas.models import RelationType, SubjectType
+from org_atlas.models import DecisionStatus, InteractionType, RelationType, SubjectType
 
 
 class PersonRecord(BaseModel):
@@ -34,6 +34,39 @@ class OwnershipRecord(BaseModel):
     summary: str
     reference_ref: str
     confidence: float | None = None
+    access_request_url: str | None = None
+    approval_group: str | None = None
+
+
+class DecisionSyncRecord(BaseModel):
+    """An ADR parsed from a repository or external system."""
+
+    subject_name: str
+    subject_type: SubjectType = SubjectType.REPO
+    adr_key: str
+    title: str
+    status: DecisionStatus = DecisionStatus.PROPOSED
+    context: str
+    decision: str
+    consequences: str = ""
+    author_handle: str | None = None
+    source_path: str | None = None
+    source_url: str | None = None
+    decided_at: str | None = None
+
+
+class InteractionSyncRecord(BaseModel):
+    """A directed subject-to-subject interaction detected from a manifest or repo."""
+
+    source_subject_name: str
+    source_subject_type: SubjectType = SubjectType.REPO
+    target_subject_name: str
+    target_subject_type: SubjectType = SubjectType.SERVICE
+    relation: InteractionType
+    summary: str
+    protocol: str | None = None
+    reference_ref: str
+    confidence: float | None = None
 
 
 class SyncReport(BaseModel):
@@ -45,6 +78,8 @@ class SyncReport(BaseModel):
     people_deactivated: int = 0
     ownership_proposed: int = 0
     ownership_skipped: int = 0
+    decisions_upserted: int = 0
+    interactions_proposed: int = 0
     changes: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
 

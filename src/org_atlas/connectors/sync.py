@@ -96,7 +96,54 @@ def run_sync(
                 created_by=source,
                 status=ResponsibilityStatus.INFERRED,
                 confidence=item.confidence,
+                access_request_url=item.access_request_url,
+                approval_group=item.approval_group,
             )
+
+    fetch_decisions = getattr(connector, "fetch_decisions", None)
+    if callable(fetch_decisions):
+        for dec in fetch_decisions():
+            report.decisions_upserted += 1
+            report.changes.append(f"+ decision {dec.subject_name}/{dec.adr_key}: {dec.title}")
+            if not dry_run:
+                service.upsert_decision(
+                    subject_name=dec.subject_name,
+                    subject_type=dec.subject_type,
+                    adr_key=dec.adr_key,
+                    title=dec.title,
+                    context=dec.context,
+                    decision=dec.decision,
+                    consequences=dec.consequences,
+                    status=dec.status,
+                    author_handle=dec.author_handle,
+                    source=source,
+                    source_path=dec.source_path,
+                    source_url=dec.source_url,
+                    decided_at=dec.decided_at,
+                )
+
+    fetch_interactions = getattr(connector, "fetch_interactions", None)
+    if callable(fetch_interactions):
+        for inter in fetch_interactions():
+            report.interactions_proposed += 1
+            report.changes.append(
+                f"+ interaction {inter.source_subject_name} -{inter.relation.value}-> {inter.target_subject_name}"
+            )
+            if not dry_run:
+                service.propose_interaction(
+                    source_subject_name=inter.source_subject_name,
+                    source_subject_type=inter.source_subject_type,
+                    target_subject_name=inter.target_subject_name,
+                    target_subject_type=inter.target_subject_type,
+                    relation=inter.relation,
+                    summary=inter.summary,
+                    protocol=inter.protocol,
+                    source=source,
+                    reference_ref=inter.reference_ref,
+                    created_by=source,
+                    status=ResponsibilityStatus.INFERRED,
+                    confidence=inter.confidence,
+                )
 
     report.warnings = list(getattr(connector, "warnings", []) or [])
     return report

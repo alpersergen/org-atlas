@@ -13,6 +13,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+import httpx
+
 from org_atlas.auth.base import AuthenticationError
 from org_atlas.auth.local import extract_bearer_token
 from org_atlas.config import Settings
@@ -33,6 +35,7 @@ class OidcJwtAuthProvider:
             raise ValueError(
                 "OidcJwtAuthProvider requires ORG_ATLAS_OIDC_ISSUER and ORG_ATLAS_OIDC_JWKS_URL."
             )
+        self._jwks_url: str = settings.oidc_jwks_url
         if not settings.oidc_audience and not settings.oidc_allow_missing_audience:
             raise ValueError(
                 "OidcJwtAuthProvider requires ORG_ATLAS_OIDC_AUDIENCE "
@@ -48,7 +51,7 @@ class OidcJwtAuthProvider:
                 'OIDC auth requires optional dependency: pip install "org-atlas[oidc]"'
             ) from exc
         if self._jwks_client is None:
-            self._jwks_client = PyJWKClient(self.settings.oidc_jwks_url)
+            self._jwks_client = PyJWKClient(self._jwks_url)
         return jwt, self._jwks_client
 
     def authenticate(self, headers: Mapping[str, str]) -> Principal:
@@ -163,3 +166,46 @@ class GcpIdentityAuthProvider(OidcJwtAuthProvider):
             }
         )
         super().__init__(derived, store=store)
+
+
+def exchange_obo_token(
+    settings: Settings,
+    *,
+    user_assertion: str,
+    scope: str,
+    http_client: httpx.Client | None = None,
+) -> str:
+    """Exchange an incoming Entra ID user JWT for a delegated downstream token (OBO)."""
+    if not settings.azure_tenant_id or not settings.azure_client_id or not settings.azure_client_secret:
+        raise ValueError(
+            "Entra ID OBO requires ORG_ATLAS_AZURE_TENANT_ID, "
+            "ORG_ATLAS_AZURE_CLIENT_ID, and ORG_ATLAS_AZURE_CLIENT_SECRET."
+        )
+    login_host = settings.azure_login_host.rstrip("/")
+    token_url = f"{login_host}/{settings.azure_tenant_id.strip()}/oauth2/v2.0/token"
+    form = {
+        "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        "client_id": settings.azure_client_id.strip(),
+        "client_secret": settings.azure_client_secret,
+        "assertion": user_assertion,
+        "scope": scope,
+        "requested_token_use": "on_behalf_of",
+    }
+    if http_client is not None:
+        resp = http_client.post(token_url, data=form)
+    else:
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.post(token_url, data=form)
+    if resp.status_code != 200:
+        detail = ""
+        try:
+            err = resp.json()
+            detail = str(err.get("error_description") or err.get("error") or "")
+        except ValueError:
+            detail = f"HTTP {resp.status_code}"
+        raise AuthenticationError(f"Entra ID OBO token exchange failed: {detail[:240]}")
+    payload = resp.json()
+    token = payload.get("access_token")
+    if not isinstance(token, str) or not token:
+        raise AuthenticationError("Entra ID OBO response did not include an access_token.")
+    return token

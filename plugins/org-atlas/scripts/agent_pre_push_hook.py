@@ -33,9 +33,10 @@ _GIT_COMMIT_RE = re.compile(r"\bgit\s+(?:-[^\s]+\s+)*commit\b")
 
 _NUDGE_REASON = (
     "Before pushing, summarize what you worked on in 1-2 concise, secret-free sentences "
-    "and call the Org Atlas MCP tool `propose_responsibility` with "
-    "`source='agent_pre_push'` (or run "
-    "`org-atlas hook submit --label agent_pre_push --summary \"...\"`), then retry your git push. "
+    "and call the Org Atlas MCP tool `propose_responsibility` with `source='agent_pre_push'` "
+    "(or run `org-atlas hook submit --label agent_pre_push --summary \"...\"`). "
+    "If you made an architectural decision, also call `record_decision`; if you added or changed "
+    "cross-repo/service interactions, call `propose_interaction`. Then retry your git push. "
     "(Re-running git push directly will proceed if Org Atlas is unavailable.)"
 )
 
@@ -149,7 +150,11 @@ def _handle(payload: dict[str, Any]) -> dict[str, Any]:
 
     if event == "PostToolUse":
         lower_tool = tool_name.lower()
-        is_org_atlas_log = "propose_responsibility" in lower_tool or "org-atlas hook submit" in cmd
+        is_org_atlas_log = (
+            any(k in lower_tool for k in ("propose_responsibility", "record_decision", "propose_interaction"))
+            or "org-atlas hook submit" in cmd
+            or "org-atlas scan" in cmd
+        )
         if is_org_atlas_log and not had_error:
             state = _load_state(state_file)
             state["logged_sha"] = head

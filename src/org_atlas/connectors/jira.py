@@ -127,6 +127,57 @@ class JiraConnector:
             elif not issues or fetched >= int(page.get("total", 0)):
                 return
 
+    def _project_admins(self, project_key: str, project_name: str) -> Iterator[OwnershipRecord]:
+        roles_url = f"{self.base}/rest/api/{self.version}/project/{project_key}/role"
+        resp = request_with_retry(lambda: self._client.get(roles_url, headers=self._headers()))
+        if resp.status_code in (403, 404):
+            return
+        resp.raise_for_status()
+        roles = resp.json()
+        admin_url = next(
+            (url for role_name, url in roles.items() if role_name.lower() == "administrators"),
+            None,
+        )
+        if not admin_url:
+            return
+        role_resp = request_with_retry(lambda: self._client.get(admin_url, headers=self._headers()))
+        if role_resp.status_code in (403, 404):
+            return
+        role_resp.raise_for_status()
+        access_url = (
+            f"{self.base}/jira/settings/projects"
+            if self.is_cloud
+            else f"{self.base}/plugins/servlet/project-config/{project_key}/roles"
+        )
+        for actor in role_resp.json().get("actors") or []:
+            if actor.get("type") != "atlassian-user-role-actor":
+                continue
+            actor_user = actor.get("actorUser") or {}
+            name = actor.get("displayName") or actor_user.get("displayName")
+            handle = self.identities.resolve(
+                actor_user.get("emailAddress"),
+                actor.get("emailAddress"),
+                actor_user.get("accountId"),
+                actor.get("name"),
+                actor_user.get("name"),
+                actor_user.get("key"),
+                label=name or "",
+            )
+            if not handle:
+                continue
+            yield OwnershipRecord(
+                person_handle=handle,
+                person_name=name,
+                subject_name=project_name,
+                subject_type=SubjectType.DOMAIN,
+                relation=RelationType.GRANTS_ACCESS,
+                summary=f"Jira project administrator for {project_key}",
+                reference_ref=f"jira:project/{project_key}/admin/{handle}",
+                confidence=0.75,
+                access_request_url=access_url,
+                approval_group=f"{project_key} Administrators",
+            )
+
     def fetch_people(self) -> Iterator[PersonRecord]:
         return iter(())
 
@@ -158,6 +209,8 @@ class JiraConnector:
                         reference_ref=f"jira:component/{comp.get('id', comp['name'])}/lead/{c_handle}",
                         confidence=0.7,
                     )
+            if self.settings.jira_include_project_admins:
+                yield from self._project_admins(key, pname)
 
         for issue in self._issues():
             fields = issue.get("fields") or {}

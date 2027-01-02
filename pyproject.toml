@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "org-atlas"
-version = "0.2.2"
+dynamic = ["version"]
 description = "Self-hostable MCP server and Python package for async org responsibility mapping, ownership discovery, and agent-contributed team knowledge."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -49,6 +49,7 @@ Issues = "https://github.com/alpersergen/org-atlas/issues"
 # Future / enterprise pluggable providers
 oidc = ["pyjwt[crypto]>=2.8"]
 postgres = ["psycopg[binary]>=3.1", "pgvector>=0.3"]
+azure-sql = ["pyodbc>=5.1"]
 azure = ["azure-identity>=1.16"]
 aws = ["boto3>=1.34"]
 gcp = ["google-auth>=2.29"]
@@ -59,6 +60,7 @@ dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.24",
     "opentelemetry-sdk>=1.25",
+    "ty>=1.5.0",
 ]
 
 [project.scripts]
@@ -76,6 +78,7 @@ gcp_identity = "org_atlas.auth.oidc:GcpIdentityAuthProvider"
 [project.entry-points."org_atlas.storage"]
 sqlite = "org_atlas.storage.sqlite:SQLiteOrgStore"
 postgres = "org_atlas.storage.postgres:PostgresOrgStore"
+azure_sql = "org_atlas.storage.azure_sql:AzureSqlOrgStore"
 
 [project.entry-points."org_atlas.search"]
 store = "org_atlas.search.store_backed:StoreBackedSearchIndex"
@@ -91,14 +94,21 @@ gcp_vertex = "org_atlas.embeddings.gcp_vertex:GcpVertexEmbeddingProvider"
 
 [project.entry-points."org_atlas.connectors"]
 microsoft_graph = "org_atlas.connectors.microsoft_graph:MicrosoftGraphConnector"
+azure_entra_access = "org_atlas.connectors.azure_entra_access:AzureEntraAccessConnector"
+azure_rbac = "org_atlas.connectors.azure_rbac:AzureRbacConnector"
 azure_devops = "org_atlas.connectors.azure_devops:AzureDevOpsConnector"
 jira = "org_atlas.connectors.jira:JiraConnector"
+
+[tool.hatch.version]
+path = "VERSION"
+pattern = "(?P<version>\\S+)"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/org_atlas"]
 
 [tool.hatch.build.targets.sdist]
 include = [
+    "/VERSION",
     "/src",
     "/tests",
     "/plugins",
@@ -114,3 +124,6 @@ include = [
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+
+[tool.ty.src]
+include = ["src"]

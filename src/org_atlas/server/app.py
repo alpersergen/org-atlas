@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -15,10 +15,16 @@ from starlette.routing import Route
 
 from org_atlas import __version__
 from org_atlas.auth.base import AuthenticationError, AuthProvider
+from org_atlas.auth.local import extract_bearer_token
+from org_atlas.auth.oidc import exchange_obo_token
 from org_atlas.config import Settings
+from org_atlas.connectors.azure_devops import ADO_SCOPE, AzureDevOpsConnector
+from org_atlas.connectors.sync import run_sync
 from org_atlas.context import reset_current_principal, set_current_principal
 from org_atlas.embeddings.base import EmbeddingProvider
 from org_atlas.models import (
+    DecisionStatus,
+    InteractionType,
     Principal,
     RelationType,
     ResponsibilityStatus,
@@ -44,6 +50,8 @@ class ProposeResponsibilityRequest(BaseModel):
     source: str = Field(default="ci:pr_merge", min_length=1, max_length=80)
     reference_ref: str | None = Field(default=None, max_length=300)
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    access_request_url: str | None = Field(default=None, max_length=1000)
+    approval_group: str | None = Field(default=None, max_length=255)
     deduplicate: bool = True
 
 
@@ -60,6 +68,52 @@ class PrMergeRequest(BaseModel):
     subject_type: SubjectType = SubjectType.REPO
     source: str = Field(default="ci:pr_merge", min_length=1, max_length=80)
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class RecordDecisionRequest(BaseModel):
+    """Payload for recording or updating a structured ADR for a subject."""
+
+    subject_name: str = Field(..., min_length=1, max_length=200)
+    subject_type: SubjectType = SubjectType.REPO
+    adr_key: str = Field(..., min_length=1, max_length=64)
+    title: str = Field(..., min_length=1, max_length=255)
+    context: str = Field(..., min_length=1, max_length=20000)
+    decision: str = Field(..., min_length=1, max_length=20000)
+    consequences: str = Field(default="", max_length=20000)
+    status: DecisionStatus = DecisionStatus.PROPOSED
+    author_handle: str | None = Field(default=None, max_length=255)
+    source: str = Field(default="api", min_length=1, max_length=128)
+    source_path: str | None = Field(default=None, max_length=512)
+    source_url: str | None = Field(default=None, max_length=1024)
+    decided_at: str | None = Field(default=None, max_length=64)
+
+
+class UpdateDecisionStatusRequest(BaseModel):
+    status: DecisionStatus
+
+
+class ProposeInteractionRequest(BaseModel):
+    """Payload for proposing a directed subject-to-subject interaction edge."""
+
+    source_subject_name: str = Field(..., min_length=1, max_length=200)
+    source_subject_type: SubjectType = SubjectType.REPO
+    target_subject_name: str = Field(..., min_length=1, max_length=200)
+    target_subject_type: SubjectType = SubjectType.SERVICE
+    relation: InteractionType
+    summary: str = Field(..., min_length=1, max_length=1000)
+    protocol: str | None = Field(default=None, max_length=128)
+    source: str = Field(default="api", min_length=1, max_length=128)
+    reference_ref: str | None = Field(default=None, max_length=512)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class SyncAzureDevOpsRequest(BaseModel):
+    """Options for triggering an Azure DevOps sync (uses Entra ID OBO by default)."""
+
+    projects: list[str] | None = None
+    include_repo_metadata: bool | None = None
+    use_obo: bool = True
+    dry_run: bool = False
 
 
 def build_components(
@@ -116,10 +170,12 @@ def create_app(
         name="org-atlas",
         version=__version__,
         instructions=(
-            "Org Atlas maps who owns, maintains, reviews, or knows systems across the org. "
-            "Call `who_owns` before interrupting teammates asynchronously, and call "
-            "`propose_responsibility` after meaningful work using concise, secret-free summaries. "
-            "Agent-submitted updates are always stored as `inferred`."
+            "Org Atlas maps who owns, maintains, grants access to, reviews, or knows systems across the org, "
+            "plus Architectural Decision Records (ADRs) and system-to-system interactions. "
+            "Call `who_owns` before interrupting teammates asynchronously, `who_grants_access` to find "
+            "access approvers, `get_decisions` before changing architecture, and `get_system_interactions` "
+            "to inspect blast radius. Call `propose_responsibility`, `record_decision`, and "
+            "`propose_interaction` after meaningful work using concise, secret-free summaries."
         ),
     )
     register_tools(mcp, service)
@@ -138,12 +194,12 @@ def create_app(
         transport_security=transport_security,
         host=cfg.host,
     )
-    mcp_route = next((r for r in mcp_app.routes if getattr(r, "path", None) == "/mcp"), None)
+    mcp_route = next((r for r in mcp_app.routes if isinstance(r, Route) and r.path == "/mcp"), None)
     if mcp_route is not None:
         mcp_app.router.routes.append(Route("/mcp/", endpoint=mcp_route.endpoint))
 
     @asynccontextmanager
-    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         try:
             async with mcp.session_manager.run():
                 yield
@@ -304,6 +360,8 @@ def create_app(
                     "type": s.type.value,
                     "description": s.description,
                     "aliases": s.aliases,
+                    "access_request_url": s.access_request_url,
+                    "approval_group": s.approval_group,
                     "owner_count": verified_count + inferred_count,
                     "verified_count": verified_count,
                     "inferred_count": inferred_count,
@@ -329,12 +387,14 @@ def create_app(
         q: str = Query(..., description="Topic, service, or responsibility query"),
         limit: int = Query(10, ge=1, le=50),
         subject_type: SubjectType | None = None,
+        relation: RelationType | None = None,
         include_stale: bool = True,
     ) -> dict:
         hits = service.search_owners(
             q,
             limit=limit,
             subject_type=subject_type,
+            relation=relation,
             include_stale=include_stale,
         )
         return {"query": q, "count": len(hits), "results": [h.model_dump(mode="json") for h in hits]}
@@ -408,6 +468,8 @@ def create_app(
             created_by=principal.handle,
             status=ResponsibilityStatus.INFERRED,
             confidence=body.confidence,
+            access_request_url=body.access_request_url,
+            approval_group=body.approval_group,
         )
         return JSONResponse(
             status_code=201,
@@ -527,6 +589,155 @@ def create_app(
         if not updated:
             raise HTTPException(status_code=404, detail="Responsibility not found")
         return updated.model_dump(mode="json")
+
+    @app.get("/api/decisions")
+    def api_list_decisions(
+        subject: str | None = None,
+        status: DecisionStatus | None = None,
+        q: str | None = None,
+        limit: int = Query(50, ge=1, le=200),
+    ) -> dict:
+        items = service.list_decisions(subject=subject, status=status, query=q, limit=limit)
+        return {"count": len(items), "decisions": [d.model_dump(mode="json") for d in items]}
+
+    @app.post("/api/decisions", status_code=201)
+    def api_record_decision(
+        body: RecordDecisionRequest,
+        principal: Principal = Depends(current_user),
+    ) -> dict:
+        rec = service.upsert_decision(
+            subject_name=body.subject_name,
+            subject_type=body.subject_type,
+            adr_key=body.adr_key,
+            title=body.title,
+            context=body.context,
+            decision=body.decision,
+            consequences=body.consequences,
+            status=body.status,
+            author_handle=body.author_handle or principal.handle,
+            source=body.source,
+            source_path=body.source_path,
+            source_url=body.source_url,
+            decided_at=body.decided_at,
+        )
+        return rec.model_dump(mode="json")
+
+    @app.post("/api/decisions/{decision_id}/status")
+    def api_update_decision_status(
+        decision_id: str,
+        body: UpdateDecisionStatusRequest,
+    ) -> dict:
+        updated = service.update_decision_status(decision_id=decision_id, status=body.status)
+        if not updated:
+            raise HTTPException(status_code=404, detail="Decision not found")
+        return updated.model_dump(mode="json")
+
+    @app.get("/api/interactions")
+    def api_list_interactions(
+        subject: str | None = None,
+        status: ResponsibilityStatus | None = None,
+        limit: int = Query(100, ge=1, le=500),
+    ) -> dict:
+        items = service.list_interactions(subject=subject, status=status, limit=limit)
+        return {"count": len(items), "interactions": [i.model_dump(mode="json") for i in items]}
+
+    @app.post("/api/interactions", status_code=201)
+    def api_propose_interaction(
+        body: ProposeInteractionRequest,
+        principal: Principal = Depends(current_user),
+    ) -> dict:
+        try:
+            rec = service.propose_interaction(
+                source_subject_name=body.source_subject_name,
+                source_subject_type=body.source_subject_type,
+                target_subject_name=body.target_subject_name,
+                target_subject_type=body.target_subject_type,
+                relation=body.relation,
+                summary=body.summary,
+                protocol=body.protocol,
+                source=body.source,
+                reference_ref=body.reference_ref,
+                created_by=principal.handle,
+                status=ResponsibilityStatus.INFERRED,
+                confidence=body.confidence,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return rec.model_dump(mode="json")
+
+    @app.post("/api/interactions/{interaction_id}/confirm")
+    def api_confirm_interaction(
+        interaction_id: str,
+        summary: str | None = None,
+        protocol: str | None = None,
+        principal: Principal = Depends(current_user),
+    ) -> dict:
+        updated = service.confirm_interaction(
+            interaction_id=interaction_id,
+            confirmed_by=principal.handle,
+            summary=summary,
+            protocol=protocol,
+        )
+        if not updated:
+            raise HTTPException(status_code=404, detail="Interaction not found")
+        return updated.model_dump(mode="json")
+
+    @app.post("/api/interactions/{interaction_id}/stale")
+    def api_flag_interaction_stale(
+        interaction_id: str,
+        reason: str = Query(..., min_length=2),
+        principal: Principal = Depends(current_user),
+    ) -> dict:
+        updated = service.flag_interaction_stale(
+            interaction_id=interaction_id,
+            flagged_by=principal.handle,
+            reason=reason,
+        )
+        if not updated:
+            raise HTTPException(status_code=404, detail="Interaction not found")
+        return updated.model_dump(mode="json")
+
+    @app.get("/api/subjects/{slug}/topology")
+    def api_subject_topology(slug: str) -> dict:
+        topology = service.get_system_topology(slug)
+        if not topology:
+            raise HTTPException(status_code=404, detail="Subject not found")
+        decisions = service.list_decisions(subject=topology.subject.slug, limit=100)
+        return {
+            **topology.model_dump(mode="json"),
+            "decisions": [d.model_dump(mode="json") for d in decisions],
+        }
+
+    @app.post("/api/sync/azure_devops")
+    def api_sync_azure_devops(
+        body: SyncAzureDevOpsRequest,
+        request: Request,
+    ) -> dict:
+        updates: dict = {}
+        if body.projects is not None:
+            updates["azure_devops_projects"] = body.projects
+        if body.include_repo_metadata is not None:
+            updates["azure_devops_include_repo_metadata"] = body.include_repo_metadata
+        sync_cfg = cfg.model_copy(update=updates) if updates else cfg
+
+        delegated_token: str | None = None
+        if body.use_obo:
+            user_jwt = extract_bearer_token(request.headers)
+            if not user_jwt:
+                raise HTTPException(status_code=401, detail="Missing bearer token for Entra ID OBO sync.")
+            try:
+                delegated_token = exchange_obo_token(sync_cfg, user_assertion=user_jwt, scope=ADO_SCOPE)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except AuthenticationError as exc:
+                raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+        try:
+            connector = AzureDevOpsConnector(sync_cfg, access_token=delegated_token)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        report = run_sync(service, connector, dry_run=body.dry_run)
+        return report.model_dump(mode="json")
 
     # Mount MCP Streamable HTTP endpoint at /mcp (and /mcp/ without redirect)
     app.mount("/", mcp_app)

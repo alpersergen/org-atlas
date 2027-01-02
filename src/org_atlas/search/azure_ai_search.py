@@ -7,36 +7,17 @@ Entra ID / Managed Identity when ``pip install "org-atlas[azure]"`` is installed
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from typing import Any
 
 import httpx
 
 from org_atlas.config import Settings
 from org_atlas.embeddings.base import EmbeddingProvider
-from org_atlas.models import (
-    Person,
-    RelationType,
-    Responsibility,
-    ResponsibilityStatus,
-    SearchHit,
-    Subject,
-    SubjectType,
-    utc_now,
-)
-from org_atlas.search.base import SearchDocument
+from org_atlas.models import RelationType, SearchHit, SubjectType, utc_now
+from org_atlas.search.base import SearchDocument, build_search_hit
 from org_atlas.storage.base import OrgStore
 
 _SEARCH_SCOPE = "https://search.azure.com/.default"
-
-
-def _parse_dt(raw: str | None) -> datetime | None:
-    if not raw:
-        return None
-    dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt
 
 
 class AzureAISearchIndex:
@@ -67,8 +48,11 @@ class AzureAISearchIndex:
         self.use_semantic = settings.azure_search_use_semantic
         self.integrated_vectorization = settings.azure_search_integrated_vectorization
         self.vectorizer_name = settings.azure_search_vectorizer_name or "org-atlas-vectorizer"
+        self._aoai_endpoint: str | None = (
+            settings.azure_openai_endpoint.rstrip("/") if settings.azure_openai_endpoint else None
+        )
         if self.integrated_vectorization and (
-            not settings.azure_openai_endpoint or settings.embedding_provider != "azure_openai"
+            not self._aoai_endpoint or settings.embedding_provider != "azure_openai"
         ):
             raise ValueError(
                 "Integrated vectorization requires ORG_ATLAS_EMBEDDING_PROVIDER=azure_openai and "
@@ -103,6 +87,15 @@ class AzureAISearchIndex:
     def build_index_schema(self) -> dict[str, Any]:
         """Return the Azure AI Search index schema definition."""
         dims = self.embedder.dimensions if self.embedder else self.settings.embedding_dimensions
+        vector_search: dict[str, Any] = {
+            "algorithms": [{"name": "org-atlas-hnsw", "kind": "hnsw"}],
+            "profiles": [
+                {
+                    "name": "org-atlas-hnsw-profile",
+                    "algorithm": "org-atlas-hnsw",
+                }
+            ],
+        }
         schema: dict[str, Any] = {
             "name": self.index_name,
             "fields": [
@@ -120,6 +113,8 @@ class AzureAISearchIndex:
                 {"name": "subject_type", "type": "Edm.String", "filterable": True},
                 {"name": "subject_aliases", "type": "Collection(Edm.String)", "searchable": True},
                 {"name": "subject_description", "type": "Edm.String", "searchable": True},
+                {"name": "subject_access_request_url", "type": "Edm.String"},
+                {"name": "subject_approval_group", "type": "Edm.String", "searchable": True, "filterable": True},
                 {"name": "relation", "type": "Edm.String", "searchable": True, "filterable": True},
                 {"name": "status", "type": "Edm.String", "filterable": True},
                 {"name": "confidence", "type": "Edm.Double", "filterable": True, "sortable": True},
@@ -135,29 +130,22 @@ class AzureAISearchIndex:
                     "vectorSearchProfile": "org-atlas-hnsw-profile",
                 },
             ],
-            "vectorSearch": {
-                "algorithms": [{"name": "org-atlas-hnsw", "kind": "hnsw"}],
-                "profiles": [
-                    {
-                        "name": "org-atlas-hnsw-profile",
-                        "algorithm": "org-atlas-hnsw",
-                    }
-                ],
-            },
+            "vectorSearch": vector_search,
         }
         if self.integrated_vectorization:
+            assert self._aoai_endpoint is not None
             aoai: dict[str, Any] = {
-                "resourceUri": self.settings.azure_openai_endpoint.rstrip("/"),
+                "resourceUri": self._aoai_endpoint,
                 "deploymentId": self.settings.azure_openai_embedding_deployment,
                 "modelName": self.settings.azure_openai_embedding_model,
             }
             if self.settings.azure_openai_api_key:
                 aoai["apiKey"] = self.settings.azure_openai_api_key
             # Without apiKey the search service's managed identity calls Azure OpenAI
-            schema["vectorSearch"]["vectorizers"] = [
+            vector_search["vectorizers"] = [
                 {"name": self.vectorizer_name, "kind": "azureOpenAI", "azureOpenAIParameters": aoai}
             ]
-            schema["vectorSearch"]["profiles"][0]["vectorizer"] = self.vectorizer_name
+            vector_search["profiles"][0]["vectorizer"] = self.vectorizer_name
         if self.semantic_config:
             schema["semantic"] = {
                 "configurations": [
@@ -226,11 +214,14 @@ class AzureAISearchIndex:
         self,
         *,
         subject_type: SubjectType | None,
+        relation: RelationType | None,
         include_stale: bool,
     ) -> str | None:
         clauses: list[str] = []
         if subject_type:
             clauses.append(f"subject_type eq '{subject_type.value}'")
+        if relation:
+            clauses.append(f"relation eq '{relation.value}'")
         if not include_stale:
             clauses.append("status ne 'stale'")
         return " and ".join(clauses) if clauses else None
@@ -241,6 +232,7 @@ class AzureAISearchIndex:
         *,
         limit: int = 10,
         subject_type: SubjectType | None = None,
+        relation: RelationType | None = None,
         include_stale: bool = True,
     ) -> list[SearchHit]:
         body: dict[str, Any] = {
@@ -249,6 +241,7 @@ class AzureAISearchIndex:
         }
         odata_filter = self._build_filter(
             subject_type=subject_type,
+            relation=relation,
             include_stale=include_stale,
         )
         if odata_filter:
@@ -288,65 +281,19 @@ class AzureAISearchIndex:
         data = resp.json()
 
         now = utc_now()
-        stale_days = max(1, self.settings.stale_after_days)
         hits: list[SearchHit] = []
         for item in data.get("value", []):
             raw_score = float(item.get("@search.rerankerScore") or item.get("@search.score") or 0.0)
-            status = ResponsibilityStatus(item.get("status", "inferred"))
-            updated_at = _parse_dt(item.get("updated_at")) or now
-            last_verified_at = _parse_dt(item.get("last_verified_at"))
-            anchor = last_verified_at or updated_at
-            age_days = max(0.0, (now - anchor).total_seconds() / 86400.0)
-            is_stale = status == ResponsibilityStatus.STALE or age_days > stale_days
-            freshness = max(0.35, 1.0 - (age_days / (stale_days * 2.5)))
-
-            person = (
-                self.store.get_person(item["person_handle"]) if self.store else None
-            ) or Person(
-                id=item.get("person_id") or item["person_handle"],
-                handle=item["person_handle"],
-                name=item.get("person_name") or item["person_handle"],
-                role=item.get("person_role") or None,
-                team=item.get("person_team") or None,
-                timezone=item.get("person_timezone") or None,
-                async_prefs=item.get("person_async_prefs") or None,
-            )
-            subject = Subject(
-                id=item.get("subject_id") or item["subject_slug"],
-                slug=item["subject_slug"],
-                name=item["subject_name"],
-                type=SubjectType(item.get("subject_type", "domain")),
-                description=item.get("subject_description") or "",
-                aliases=item.get("subject_aliases") or [],
-            )
-            responsibility = Responsibility(
-                id=item["id"],
-                person_id=person.id,
-                person_handle=person.handle,
-                person_name=person.name,
-                subject_id=subject.id,
-                subject_slug=subject.slug,
-                subject_name=subject.name,
-                subject_type=subject.type,
-                relation=RelationType(item.get("relation", "knows")),
-                summary=item.get("summary", ""),
-                confidence=float(item.get("confidence", 0.55)),
-                status=status,
-                evidence_count=int(item.get("evidence_count", 0)),
-                last_verified_at=last_verified_at,
-                updated_at=updated_at,
-            )
             hits.append(
-                SearchHit(
-                    score=round(raw_score, 4),
-                    keyword_score=round(float(item.get("@search.score") or 0.0), 4),
-                    semantic_score=round(float(item.get("@search.rerankerScore") or 0.0), 4),
-                    freshness_factor=round(freshness, 4),
-                    is_stale=is_stale,
-                    responsibility=responsibility,
-                    person=person,
-                    subject=subject,
-                    recent_evidence=[],
+                build_search_hit(
+                    item,
+                    doc_id=item["id"],
+                    score=raw_score,
+                    keyword_score=float(item.get("@search.score") or 0.0),
+                    semantic_score=float(item.get("@search.rerankerScore") or 0.0),
+                    stale_after_days=self.settings.stale_after_days,
+                    store=self.store,
+                    now=now,
                 )
             )
         return hits

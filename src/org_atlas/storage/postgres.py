@@ -12,21 +12,22 @@ Uses:
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import secrets
 import threading
 import uuid
-from datetime import datetime, timezone
-from typing import Any
+from typing import Any, cast
 
 from org_atlas.config import Settings
 from org_atlas.embeddings.base import EmbeddingProvider
 from org_atlas.embeddings.local import LocalHashEmbeddingProvider
 from org_atlas.models import (
     ApiTokenRecord,
+    DecisionRecord,
+    DecisionStatus,
     EvidenceRecord,
+    InteractionType,
     OrgChartNode,
     Person,
     PersonProfile,
@@ -35,43 +36,31 @@ from org_atlas.models import (
     ResponsibilityStatus,
     SearchHit,
     Subject,
+    SubjectInteraction,
     SubjectType,
+    SystemTopology,
     utc_now,
 )
+from org_atlas.storage.base import (
+    build_org_chart_nodes,
+    build_system_topology,
+    hash_token,
+    initial_responsibility_confidence,
+    parse_json_list,
+    resolve_responsibility_update,
+    row_to_decision,
+    row_to_evidence,
+    row_to_interaction,
+    row_to_person,
+    row_to_responsibility,
+    row_to_subject,
+    row_to_token,
+    score_search_hit,
+    slugify,
+)
 
-_SLUG_RE = re.compile(r"[^a-z0-9]+")
 _SCHEMA_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 _AZURE_POSTGRES_SCOPE = "https://ossrdbms-aad.database.windows.net/.default"
-
-_RELATION_WEIGHTS: dict[RelationType, float] = {
-    RelationType.OWNS: 1.25,
-    RelationType.ESCALATION: 1.18,
-    RelationType.MAINTAINS: 1.12,
-    RelationType.REVIEWS: 1.0,
-    RelationType.KNOWS: 0.92,
-}
-
-_STATUS_WEIGHTS: dict[ResponsibilityStatus, float] = {
-    ResponsibilityStatus.VERIFIED: 1.2,
-    ResponsibilityStatus.INFERRED: 0.95,
-    ResponsibilityStatus.STALE: 0.55,
-}
-
-
-def _slugify(value: str) -> str:
-    return _SLUG_RE.sub("-", value.strip().lower()).strip("-") or "item"
-
-
-def _hash_token(raw_token: str) -> str:
-    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
-
-
-def _ensure_utc(dt: datetime | None) -> datetime | None:
-    if dt is None:
-        return None
-    if isinstance(dt, str):
-        dt = datetime.fromisoformat(dt.replace("Z", "+00:00"))
-    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
 
 def _format_vector_literal(vec: list[float]) -> str:
@@ -120,7 +109,11 @@ class PostgresOrgStore:
                 raise RuntimeError(
                     'Postgres backend requires optional dependency: pip install "org-atlas[postgres]"'
                 ) from exc
-            self._conn = psycopg.connect(
+            if not self.dsn:
+                raise ValueError("PostgresOrgStore requires ORG_ATLAS_POSTGRES_DSN.")
+            # psycopg's connect alias is typed for TupleRow only, rejecting dict_row
+            connect = cast(Any, psycopg.connect)
+            self._conn = connect(
                 self.dsn, row_factory=dict_row, autocommit=False, **self._connect_kwargs()
             )
             self._owns_conn = True
@@ -182,6 +175,8 @@ class PostgresOrgStore:
                 type TEXT NOT NULL DEFAULT 'domain',
                 description TEXT NOT NULL DEFAULT '',
                 aliases_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                access_request_url TEXT,
+                approval_group TEXT,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
@@ -236,6 +231,44 @@ class PostgresOrgStore:
                 last_used_at TIMESTAMPTZ
             )
             """,
+            """
+            CREATE TABLE IF NOT EXISTS decisions (
+                id TEXT PRIMARY KEY,
+                subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+                adr_key TEXT NOT NULL,
+                title TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'proposed',
+                context TEXT NOT NULL,
+                decision TEXT NOT NULL,
+                consequences TEXT NOT NULL DEFAULT '',
+                author_handle TEXT,
+                source TEXT NOT NULL DEFAULT 'agent_update',
+                source_path TEXT,
+                source_url TEXT,
+                decided_at TEXT,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE(subject_id, adr_key)
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS subject_interactions (
+                id TEXT PRIMARY KEY,
+                source_subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+                target_subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+                relation TEXT NOT NULL,
+                protocol TEXT,
+                summary TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'inferred',
+                confidence DOUBLE PRECISION NOT NULL DEFAULT 0.55,
+                source TEXT NOT NULL DEFAULT 'agent_update',
+                reference_ref TEXT,
+                created_by TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE(source_subject_id, target_subject_id, relation)
+            )
+            """,
         ]
         with conn.cursor() as cur:
             for sql in statements:
@@ -258,75 +291,23 @@ class PostgresOrgStore:
 
     @staticmethod
     def _parse_json_list(val: Any) -> list[str]:
-        if isinstance(val, list):
-            return [str(x) for x in val]
-        if isinstance(val, str):
-            return [str(x) for x in json.loads(val or "[]")]
-        return []
+        return parse_json_list(val)
 
-    @classmethod
-    def _row_to_person(cls, row: dict[str, Any]) -> Person:
-        return Person(
-            id=row["id"],
-            handle=row["handle"],
-            name=row["name"],
-            email=row.get("email"),
-            role=row.get("role"),
-            team=row.get("team"),
-            manager_handle=row.get("manager_handle"),
-            timezone=row.get("timezone"),
-            async_prefs=row.get("async_prefs"),
-            active=bool(row.get("active", True)),
-            created_at=_ensure_utc(row.get("created_at")) or utc_now(),
-            updated_at=_ensure_utc(row.get("updated_at")) or utc_now(),
-        )
+    @staticmethod
+    def _row_to_person(row: dict[str, Any]) -> Person:
+        return row_to_person(row)
 
-    @classmethod
-    def _row_to_subject(cls, row: dict[str, Any]) -> Subject:
-        return Subject(
-            id=row["id"],
-            slug=row["slug"],
-            name=row["name"],
-            type=SubjectType(row["type"]),
-            description=row.get("description") or "",
-            aliases=cls._parse_json_list(row.get("aliases_json")),
-            created_at=_ensure_utc(row.get("created_at")) or utc_now(),
-            updated_at=_ensure_utc(row.get("updated_at")) or utc_now(),
-        )
+    @staticmethod
+    def _row_to_subject(row: dict[str, Any]) -> Subject:
+        return row_to_subject(row)
 
     @staticmethod
     def _row_to_evidence(row: dict[str, Any]) -> EvidenceRecord:
-        return EvidenceRecord(
-            id=row["id"],
-            responsibility_id=row["responsibility_id"],
-            source=row["source"],
-            summary=row["summary"],
-            reference_ref=row.get("reference_ref"),
-            created_by=row["created_by"],
-            created_at=_ensure_utc(row.get("created_at")) or utc_now(),
-        )
+        return row_to_evidence(row)
 
     @staticmethod
     def _row_to_responsibility(row: dict[str, Any]) -> Responsibility:
-        return Responsibility(
-            id=row["id"],
-            person_id=row["person_id"],
-            person_handle=row["person_handle"],
-            person_name=row["person_name"],
-            subject_id=row["subject_id"],
-            subject_slug=row["subject_slug"],
-            subject_name=row["subject_name"],
-            subject_type=SubjectType(row["subject_type"]),
-            relation=RelationType(row["relation"]),
-            summary=row["summary"],
-            confidence=float(row["confidence"]),
-            status=ResponsibilityStatus(row["status"]),
-            evidence_count=int(row.get("evidence_count") or 0),
-            latest_source=row.get("latest_source"),
-            last_verified_at=_ensure_utc(row.get("last_verified_at")),
-            created_at=_ensure_utc(row.get("created_at")) or utc_now(),
-            updated_at=_ensure_utc(row.get("updated_at")) or utc_now(),
-        )
+        return row_to_responsibility(row)
 
     def _reindex_responsibility(self, cur: Any, responsibility_id: str) -> None:
         cur.execute(
@@ -334,7 +315,7 @@ class PostgresOrgStore:
             SELECT r.id, r.relation, r.summary,
                    p.name AS p_name, p.handle AS p_handle, p.role AS p_role, p.team AS p_team,
                    s.name AS s_name, s.slug AS s_slug, s.aliases_json AS s_aliases_json,
-                   s.description AS s_description
+                   s.description AS s_description, s.approval_group AS s_approval_group
             FROM responsibilities r
             JOIN people p ON p.id = r.person_id
             JOIN subjects s ON s.id = r.subject_id
@@ -353,6 +334,7 @@ class PostgresOrgStore:
                 row.get("s_slug"),
                 aliases,
                 row.get("s_description"),
+                row.get("s_approval_group"),
                 row.get("relation"),
                 row.get("summary"),
                 row.get("p_name"),
@@ -362,15 +344,25 @@ class PostgresOrgStore:
             ]
             if part
         )
-        vec_literal = _format_vector_literal(self.embedder.embed(search_text))
-        cur.execute(
-            """
-            UPDATE responsibilities
-            SET search_text = %s, embedding = %s::vector
-            WHERE id = %s
-            """,
-            (search_text, vec_literal, responsibility_id),
-        )
+        if self.settings.search_provider == "store":
+            vec_literal = _format_vector_literal(self.embedder.embed(search_text))
+            cur.execute(
+                """
+                UPDATE responsibilities
+                SET search_text = %s, embedding = %s::vector
+                WHERE id = %s
+                """,
+                (search_text, vec_literal, responsibility_id),
+            )
+        else:
+            cur.execute(
+                """
+                UPDATE responsibilities
+                SET search_text = %s, embedding = NULL
+                WHERE id = %s
+                """,
+                (search_text, responsibility_id),
+            )
 
     def _fetch_responsibility(self, cur: Any, responsibility_id: str) -> Responsibility | None:
         cur.execute(
@@ -554,11 +546,6 @@ class PostgresOrgStore:
         people = self.list_people(team=team)
         if not people:
             return []
-        by_handle = {p.handle: p for p in people}
-        children: dict[str, list[Person]] = {}
-        for p in people:
-            if p.manager_handle and p.manager_handle in by_handle:
-                children.setdefault(p.manager_handle, []).append(p)
 
         with self._lock:
             conn = self._connect()
@@ -581,34 +568,21 @@ class PostgresOrgStore:
             if label not in bucket and len(bucket) < 5:
                 bucket.append(label)
 
-        def build(person: Person, depth: int, seen: set[str]) -> OrgChartNode:
-            if depth >= max_depth or person.handle in seen:
-                return OrgChartNode(person=person, top_subjects=top_subjects.get(person.handle, []))
-            next_seen = seen | {person.handle}
-            return OrgChartNode(
-                person=person,
-                top_subjects=top_subjects.get(person.handle, []),
-                reports=[
-                    build(c, depth + 1, next_seen)
-                    for c in sorted(children.get(person.handle, []), key=lambda x: x.name)
-                    if c.handle not in next_seen
-                ],
-            )
-
+        fallback_root = None
         if root_handle:
             key = root_handle.strip().lower().lstrip("@")
-            root = by_handle.get(key) or self.get_person(key)
-            return [build(root, 0, set())] if root else []
-
-        roots = [p for p in people if not p.manager_handle or p.manager_handle not in by_handle]
-        return [build(r, 0, set()) for r in sorted(roots, key=lambda x: x.name)]
+            if key not in {p.handle for p in people}:
+                fallback_root = self.get_person(key)
+        return build_org_chart_nodes(
+            people, top_subjects, root_handle=root_handle, max_depth=max_depth, fallback_root=fallback_root
+        )
 
     # ------------------------------------------------------------------
     # Subjects
     # ------------------------------------------------------------------
 
     def _find_subject_by_name_or_alias(self, cur: Any, name: str) -> dict[str, Any] | None:
-        slug = _slugify(name)
+        slug = slugify(name)
         cur.execute("SELECT * FROM subjects WHERE slug = %s", (slug,))
         row = cur.fetchone()
         if row:
@@ -618,7 +592,7 @@ class PostgresOrgStore:
         for candidate in cur.fetchall():
             aliases = self._parse_json_list(candidate.get("aliases_json"))
             lower_aliases = {a.lower() for a in aliases}
-            slug_aliases = {_slugify(a) for a in aliases}
+            slug_aliases = {slugify(a) for a in aliases}
             if target == candidate["name"].lower() or target in lower_aliases or slug in slug_aliases:
                 return candidate
         return None
@@ -630,9 +604,13 @@ class PostgresOrgStore:
         type: SubjectType = SubjectType.DOMAIN,
         description: str = "",
         aliases: list[str] | None = None,
+        access_request_url: str | None = None,
+        approval_group: str | None = None,
     ) -> Subject:
         now = utc_now()
         clean_name = name.strip()
+        clean_url = access_request_url.strip() if access_request_url else None
+        clean_group = approval_group.strip() if approval_group else None
         with self._lock:
             conn = self._connect()
             with conn.cursor() as cur:
@@ -651,6 +629,8 @@ class PostgresOrgStore:
                         SET description = CASE WHEN %s != '' THEN %s ELSE description END,
                             type = %s,
                             aliases_json = %s::jsonb,
+                            access_request_url = COALESCE(%s, access_request_url),
+                            approval_group = COALESCE(%s, approval_group),
                             updated_at = %s
                         WHERE id = %s
                         """,
@@ -659,6 +639,8 @@ class PostgresOrgStore:
                             description.strip(),
                             type.value,
                             json.dumps(merged_aliases),
+                            clean_url,
+                            clean_group,
                             now,
                             subject_id,
                         ),
@@ -674,17 +656,20 @@ class PostgresOrgStore:
                     cur.execute(
                         """
                         INSERT INTO subjects (
-                            id, slug, name, type, description, aliases_json, created_at, updated_at
+                            id, slug, name, type, description, aliases_json,
+                            access_request_url, approval_group, created_at, updated_at
                         )
-                        VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s)
+                        VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s)
                         """,
                         (
                             subject_id,
-                            _slugify(clean_name),
+                            slugify(clean_name),
                             clean_name,
                             type.value,
                             description.strip(),
                             json.dumps([a.strip() for a in (aliases or []) if a.strip()]),
+                            clean_url,
+                            clean_group,
                             now,
                             now,
                         ),
@@ -720,6 +705,8 @@ class PostgresOrgStore:
         created_by: str,
         status: ResponsibilityStatus = ResponsibilityStatus.INFERRED,
         confidence: float | None = None,
+        access_request_url: str | None = None,
+        approval_group: str | None = None,
     ) -> tuple[Responsibility, EvidenceRecord]:
         normalized_handle = person_handle.strip().lower().lstrip("@")
         now = utc_now()
@@ -727,7 +714,12 @@ class PostgresOrgStore:
             handle=normalized_handle,
             name=person_name or normalized_handle.replace(".", " ").replace("-", " ").title(),
         )
-        subject = self.upsert_subject(name=subject_name, type=subject_type)
+        subject = self.upsert_subject(
+            name=subject_name,
+            type=subject_type,
+            access_request_url=access_request_url,
+            approval_group=approval_group,
+        )
 
         with self._lock:
             conn = self._connect()
@@ -742,24 +734,16 @@ class PostgresOrgStore:
                 existing = cur.fetchone()
                 if existing:
                     resp_id = existing["id"]
-                    existing_status = ResponsibilityStatus(existing["status"])
-                    new_status = existing_status
-                    if existing_status == ResponsibilityStatus.STALE and status != ResponsibilityStatus.STALE:
-                        new_status = status
-                    elif status == ResponsibilityStatus.VERIFIED:
-                        new_status = ResponsibilityStatus.VERIFIED
-                    current_conf = float(existing["confidence"])
-                    if new_status == ResponsibilityStatus.VERIFIED:
-                        new_conf = max(current_conf, 0.92 if confidence is None else confidence)
-                    else:
-                        new_conf = min(
-                            self.settings.max_inferred_confidence,
-                            max(current_conf + self.settings.evidence_confidence_boost, confidence or 0.0),
-                        )
-                    # A human-verified summary is only replaced by another verified update
-                    new_summary = summary.strip()
-                    if existing_status == ResponsibilityStatus.VERIFIED and status != ResponsibilityStatus.VERIFIED:
-                        new_summary = existing["summary"]
+                    new_status, new_conf, new_summary = resolve_responsibility_update(
+                        existing_status=ResponsibilityStatus(existing["status"]),
+                        existing_confidence=float(existing["confidence"]),
+                        existing_summary=existing["summary"],
+                        incoming_status=status,
+                        incoming_summary=summary,
+                        incoming_confidence=confidence,
+                        evidence_confidence_boost=self.settings.evidence_confidence_boost,
+                        max_inferred_confidence=self.settings.max_inferred_confidence,
+                    )
                     cur.execute(
                         """
                         UPDATE responsibilities
@@ -774,14 +758,10 @@ class PostgresOrgStore:
                     )
                 else:
                     resp_id = f"res_{uuid.uuid4().hex[:12]}"
-                    init_conf = (
-                        confidence
-                        if confidence is not None
-                        else (
-                            0.92
-                            if status == ResponsibilityStatus.VERIFIED
-                            else self.settings.default_inferred_confidence
-                        )
+                    init_conf = initial_responsibility_confidence(
+                        status=status,
+                        confidence=confidence,
+                        default_inferred_confidence=self.settings.default_inferred_confidence,
                     )
                     cur.execute(
                         """
@@ -981,6 +961,7 @@ class PostgresOrgStore:
         *,
         limit: int = 10,
         subject_type: SubjectType | None = None,
+        relation: RelationType | None = None,
         include_stale: bool = True,
     ) -> list[SearchHit]:
         vec_literal = _format_vector_literal(self.embedder.embed(query))
@@ -989,6 +970,9 @@ class PostgresOrgStore:
         if subject_type:
             clauses.append("s.type = %s")
             params.append(subject_type.value)
+        if relation:
+            clauses.append("r.relation = %s")
+            params.append(relation.value)
         if not include_stale:
             clauses.append("r.status != 'stale'")
         where = " AND ".join(clauses)
@@ -1007,18 +991,20 @@ class PostgresOrgStore:
                            p.created_at AS p_created_at, p.updated_at AS p_updated_at,
                            s.id AS s_id, s.slug AS subject_slug, s.name AS subject_name,
                            s.type AS subject_type, s.description AS s_description,
-                           s.aliases_json AS s_aliases_json, s.created_at AS s_created_at,
-                           s.updated_at AS s_updated_at,
+                           s.aliases_json AS s_aliases_json,
+                           s.access_request_url AS s_access_request_url,
+                           s.approval_group AS s_approval_group,
+                           s.created_at AS s_created_at, s.updated_at AS s_updated_at,
                            (SELECT COUNT(*) FROM evidence_log e WHERE e.responsibility_id = r.id) AS evidence_count,
                            (SELECT e.source FROM evidence_log e WHERE e.responsibility_id = r.id ORDER BY e.created_at DESC LIMIT 1) AS latest_source,
                            ts_rank_cd(r.search_tsv, plainto_tsquery('english', %s)) AS kw_rank,
-                           GREATEST(0.0, 1.0 - (r.embedding <=> %s::vector)) AS sem_score
+                           COALESCE(GREATEST(0.0, 1.0 - (r.embedding <=> %s::vector)), 0.0) AS sem_score
                     FROM responsibilities r
                     JOIN people p ON p.id = r.person_id
                     JOIN subjects s ON s.id = r.subject_id
                     WHERE {where}
                     ORDER BY (0.55 * ts_rank_cd(r.search_tsv, plainto_tsquery('english', %s))
-                              + 0.45 * GREATEST(0.0, 1.0 - (r.embedding <=> %s::vector))) DESC
+                              + 0.45 * COALESCE(GREATEST(0.0, 1.0 - (r.embedding <=> %s::vector)), 0.0)) DESC
                     LIMIT %s
                     """,
                     (*params[:-1], query, vec_literal, params[-1]),
@@ -1026,62 +1012,20 @@ class PostgresOrgStore:
                 rows = cur.fetchall()
 
         now = utc_now()
-        stale_days = max(1, self.settings.stale_after_days)
         hits: list[SearchHit] = []
         for row in rows:
             resp = self._row_to_responsibility(row)
-            kw_score = min(1.0, float(row.get("kw_rank") or 0.0))
-            sem_score = max(0.0, float(row.get("sem_score") or 0.0))
-            relevance = 0.55 * kw_score + 0.45 * sem_score
-            if query.strip() and relevance < 0.05:
-                continue
-
-            anchor = resp.last_verified_at or resp.updated_at
-            age_days = max(0.0, (now - anchor).total_seconds() / 86400.0)
-            is_stale = resp.status == ResponsibilityStatus.STALE or age_days > stale_days
-            freshness = max(0.35, 1.0 - (age_days / (stale_days * 2.5)))
-            final_score = (
-                (relevance if query.strip() else 1.0)
-                * _RELATION_WEIGHTS.get(resp.relation, 1.0)
-                * _STATUS_WEIGHTS.get(resp.status, 1.0)
-                * (0.5 + 0.5 * resp.confidence)
-                * freshness
+            hit = score_search_hit(
+                row=row,
+                resp=resp,
+                query=query,
+                keyword_score=min(1.0, float(row.get("kw_rank") or 0.0)),
+                semantic_score=max(0.0, float(row.get("sem_score") or 0.0)),
+                stale_after_days=self.settings.stale_after_days,
+                now=now,
             )
-            hits.append(
-                SearchHit(
-                    score=round(final_score, 4),
-                    keyword_score=round(kw_score, 4),
-                    semantic_score=round(sem_score, 4),
-                    freshness_factor=round(freshness, 4),
-                    is_stale=is_stale,
-                    responsibility=resp,
-                    person=Person(
-                        id=row["p_id"],
-                        handle=row["person_handle"],
-                        name=row["person_name"],
-                        email=row.get("p_email"),
-                        role=row.get("p_role"),
-                        team=row.get("p_team"),
-                        manager_handle=row.get("p_manager_handle"),
-                        timezone=row.get("p_timezone"),
-                        async_prefs=row.get("p_async_prefs"),
-                        active=bool(row.get("p_active", True)),
-                        created_at=_ensure_utc(row.get("p_created_at")) or utc_now(),
-                        updated_at=_ensure_utc(row.get("p_updated_at")) or utc_now(),
-                    ),
-                    subject=Subject(
-                        id=row["s_id"],
-                        slug=row["subject_slug"],
-                        name=row["subject_name"],
-                        type=SubjectType(row["subject_type"]),
-                        description=row.get("s_description") or "",
-                        aliases=self._parse_json_list(row.get("s_aliases_json")),
-                        created_at=_ensure_utc(row.get("s_created_at")) or utc_now(),
-                        updated_at=_ensure_utc(row.get("s_updated_at")) or utc_now(),
-                    ),
-                    recent_evidence=[],
-                )
-            )
+            if hit is not None:
+                hits.append(hit)
         hits.sort(key=lambda h: h.score, reverse=True)
         return hits[:limit]
 
@@ -1117,29 +1061,17 @@ class PostgresOrgStore:
                         normalized_handle,
                         json.dumps(role_list),
                         raw_token[:10],
-                        _hash_token(raw_token),
+                        hash_token(raw_token),
                         now,
                     ),
                 )
                 cur.execute("SELECT * FROM api_tokens WHERE id = %s", (token_id,))
                 row = cur.fetchone()
             conn.commit()
-        return (
-            ApiTokenRecord(
-                id=row["id"],
-                label=row["label"],
-                handle=row["handle"],
-                roles=self._parse_json_list(row.get("roles_json")),
-                token_prefix=row["token_prefix"],
-                revoked=bool(row["revoked"]),
-                created_at=_ensure_utc(row.get("created_at")) or utc_now(),
-                last_used_at=_ensure_utc(row.get("last_used_at")),
-            ),
-            raw_token,
-        )
+        return row_to_token(row), raw_token
 
     def verify_token(self, raw_token: str) -> ApiTokenRecord | None:
-        token_hash = _hash_token(raw_token.strip())
+        token_hash = hash_token(raw_token.strip())
         now = utc_now()
         with self._lock:
             conn = self._connect()
@@ -1156,16 +1088,7 @@ class PostgresOrgStore:
                     (now, row["id"]),
                 )
             conn.commit()
-        return ApiTokenRecord(
-            id=row["id"],
-            label=row["label"],
-            handle=row["handle"],
-            roles=self._parse_json_list(row.get("roles_json")),
-            token_prefix=row["token_prefix"],
-            revoked=bool(row["revoked"]),
-            created_at=_ensure_utc(row.get("created_at")) or utc_now(),
-            last_used_at=now,
-        )
+        return row_to_token(row, last_used_at=now)
 
     def list_tokens(self) -> list[ApiTokenRecord]:
         with self._lock:
@@ -1173,19 +1096,7 @@ class PostgresOrgStore:
             with conn.cursor() as cur:
                 cur.execute("SELECT * FROM api_tokens ORDER BY created_at DESC")
                 rows = cur.fetchall()
-        return [
-            ApiTokenRecord(
-                id=r["id"],
-                label=r["label"],
-                handle=r["handle"],
-                roles=self._parse_json_list(r.get("roles_json")),
-                token_prefix=r["token_prefix"],
-                revoked=bool(r["revoked"]),
-                created_at=_ensure_utc(r.get("created_at")) or utc_now(),
-                last_used_at=_ensure_utc(r.get("last_used_at")),
-            )
-            for r in rows
-        ]
+        return [row_to_token(r) for r in rows]
 
     def revoke_token(self, token_id: str) -> bool:
         with self._lock:
@@ -1195,3 +1106,449 @@ class PostgresOrgStore:
                 changed = cur.rowcount > 0
             conn.commit()
             return changed
+
+    # ------------------------------------------------------------------
+    # Architectural Decision Records (ADRs)
+    # ------------------------------------------------------------------
+
+    def _fetch_decision(self, cur: Any, decision_id: str) -> DecisionRecord | None:
+        cur.execute(
+            """
+            SELECT d.*, s.slug AS subject_slug, s.name AS subject_name
+            FROM decisions d
+            JOIN subjects s ON s.id = d.subject_id
+            WHERE d.id = %s
+            """,
+            (decision_id,),
+        )
+        row = cur.fetchone()
+        return row_to_decision(row) if row else None
+
+    def upsert_decision(
+        self,
+        *,
+        subject_name: str,
+        subject_type: SubjectType = SubjectType.REPO,
+        adr_key: str,
+        title: str,
+        context: str,
+        decision: str,
+        consequences: str = "",
+        status: DecisionStatus = DecisionStatus.PROPOSED,
+        author_handle: str | None = None,
+        source: str = "agent_update",
+        source_path: str | None = None,
+        source_url: str | None = None,
+        decided_at: str | None = None,
+    ) -> DecisionRecord:
+        subject = self.upsert_subject(name=subject_name, type=subject_type)
+        key = adr_key.strip().upper() or slugify(title).upper()[:32]
+        author = author_handle.strip().lower().lstrip("@") if author_handle else None
+        now = utc_now()
+        with self._lock:
+            conn = self._connect()
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id FROM decisions WHERE subject_id = %s AND adr_key = %s",
+                    (subject.id, key),
+                )
+                existing = cur.fetchone()
+                if existing:
+                    decision_id = existing["id"]
+                    cur.execute(
+                        """
+                        UPDATE decisions
+                        SET title = %s,
+                            status = %s,
+                            context = %s,
+                            decision = %s,
+                            consequences = %s,
+                            author_handle = COALESCE(%s, author_handle),
+                            source = %s,
+                            source_path = COALESCE(%s, source_path),
+                            source_url = COALESCE(%s, source_url),
+                            decided_at = COALESCE(%s, decided_at),
+                            updated_at = %s
+                        WHERE id = %s
+                        """,
+                        (
+                            title.strip(),
+                            status.value,
+                            context.strip(),
+                            decision.strip(),
+                            consequences.strip(),
+                            author,
+                            source.strip() or "agent_update",
+                            source_path,
+                            source_url,
+                            decided_at,
+                            now,
+                            decision_id,
+                        ),
+                    )
+                else:
+                    decision_id = f"dec_{uuid.uuid4().hex[:12]}"
+                    cur.execute(
+                        """
+                        INSERT INTO decisions (
+                            id, subject_id, adr_key, title, status, context, decision,
+                            consequences, author_handle, source, source_path, source_url,
+                            decided_at, created_at, updated_at
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        (
+                            decision_id,
+                            subject.id,
+                            key,
+                            title.strip(),
+                            status.value,
+                            context.strip(),
+                            decision.strip(),
+                            consequences.strip(),
+                            author,
+                            source.strip() or "agent_update",
+                            source_path,
+                            source_url,
+                            decided_at,
+                            now,
+                            now,
+                        ),
+                    )
+                rec = self._fetch_decision(cur, decision_id)
+            conn.commit()
+            assert rec is not None
+            return rec
+
+    def list_decisions(
+        self,
+        *,
+        subject: str | None = None,
+        status: DecisionStatus | None = None,
+        query: str | None = None,
+        limit: int = 50,
+    ) -> list[DecisionRecord]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if subject:
+            clauses.append("(s.slug = %s OR LOWER(s.name) = LOWER(%s))")
+            params.extend([slugify(subject), subject.strip()])
+        if status:
+            clauses.append("d.status = %s")
+            params.append(status.value)
+        if query and query.strip():
+            like = f"%{query.strip().lower()}%"
+            clauses.append(
+                "(LOWER(d.title) LIKE %s OR LOWER(d.context) LIKE %s OR LOWER(d.decision) LIKE %s "
+                "OR LOWER(d.consequences) LIKE %s OR LOWER(d.adr_key) LIKE %s OR LOWER(s.name) LIKE %s)"
+            )
+            params.extend([like, like, like, like, like, like])
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(limit)
+        with self._lock:
+            conn = self._connect()
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    SELECT d.*, s.slug AS subject_slug, s.name AS subject_name
+                    FROM decisions d
+                    JOIN subjects s ON s.id = d.subject_id
+                    {where}
+                    ORDER BY d.updated_at DESC
+                    LIMIT %s
+                    """,
+                    tuple(params),
+                )
+                rows = cur.fetchall()
+            return [row_to_decision(r) for r in rows]
+
+    def update_decision_status(
+        self,
+        *,
+        decision_id: str,
+        status: DecisionStatus,
+    ) -> DecisionRecord | None:
+        now = utc_now()
+        with self._lock:
+            conn = self._connect()
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE decisions SET status = %s, updated_at = %s WHERE id = %s",
+                    (status.value, now, decision_id),
+                )
+                if cur.rowcount == 0:
+                    return None
+                rec = self._fetch_decision(cur, decision_id)
+            conn.commit()
+            return rec
+
+    # ------------------------------------------------------------------
+    # Subject-to-Subject Interactions (Topology / Blast Radius)
+    # ------------------------------------------------------------------
+
+    def _fetch_interaction(self, cur: Any, interaction_id: str) -> SubjectInteraction | None:
+        cur.execute(
+            """
+            SELECT i.*,
+                   src.slug AS source_subject_slug, src.name AS source_subject_name,
+                   tgt.slug AS target_subject_slug, tgt.name AS target_subject_name
+            FROM subject_interactions i
+            JOIN subjects src ON src.id = i.source_subject_id
+            JOIN subjects tgt ON tgt.id = i.target_subject_id
+            WHERE i.id = %s
+            """,
+            (interaction_id,),
+        )
+        row = cur.fetchone()
+        return row_to_interaction(row) if row else None
+
+    def propose_interaction(
+        self,
+        *,
+        source_subject_name: str,
+        source_subject_type: SubjectType = SubjectType.REPO,
+        target_subject_name: str,
+        target_subject_type: SubjectType = SubjectType.SERVICE,
+        relation: InteractionType,
+        summary: str,
+        protocol: str | None = None,
+        source: str = "agent_update",
+        reference_ref: str | None = None,
+        created_by: str,
+        status: ResponsibilityStatus = ResponsibilityStatus.INFERRED,
+        confidence: float | None = None,
+    ) -> SubjectInteraction:
+        src = self.upsert_subject(name=source_subject_name, type=source_subject_type)
+        tgt = self.upsert_subject(name=target_subject_name, type=target_subject_type)
+        if src.id == tgt.id:
+            raise ValueError("A subject cannot interact with itself.")
+        clean_proto = protocol.strip() if protocol else None
+        now = utc_now()
+        with self._lock:
+            conn = self._connect()
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT * FROM subject_interactions
+                    WHERE source_subject_id = %s AND target_subject_id = %s AND relation = %s
+                    """,
+                    (src.id, tgt.id, relation.value),
+                )
+                existing = cur.fetchone()
+                if existing:
+                    interaction_id = existing["id"]
+                    new_status, new_conf, new_summary = resolve_responsibility_update(
+                        existing_status=ResponsibilityStatus(existing["status"]),
+                        existing_confidence=float(existing["confidence"]),
+                        existing_summary=existing["summary"],
+                        incoming_status=status,
+                        incoming_summary=summary,
+                        incoming_confidence=confidence,
+                        evidence_confidence_boost=self.settings.evidence_confidence_boost,
+                        max_inferred_confidence=self.settings.max_inferred_confidence,
+                    )
+                    cur.execute(
+                        """
+                        UPDATE subject_interactions
+                        SET summary = %s,
+                            protocol = COALESCE(%s, protocol),
+                            status = %s,
+                            confidence = %s,
+                            source = %s,
+                            reference_ref = COALESCE(%s, reference_ref),
+                            updated_at = %s
+                        WHERE id = %s
+                        """,
+                        (
+                            new_summary,
+                            clean_proto,
+                            new_status.value,
+                            new_conf,
+                            source.strip() or "agent_update",
+                            reference_ref,
+                            now,
+                            interaction_id,
+                        ),
+                    )
+                else:
+                    interaction_id = f"int_{uuid.uuid4().hex[:12]}"
+                    init_conf = initial_responsibility_confidence(
+                        status=status,
+                        confidence=confidence,
+                        default_inferred_confidence=self.settings.default_inferred_confidence,
+                    )
+                    cur.execute(
+                        """
+                        INSERT INTO subject_interactions (
+                            id, source_subject_id, target_subject_id, relation, protocol,
+                            summary, status, confidence, source, reference_ref,
+                            created_by, created_at, updated_at
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        (
+                            interaction_id,
+                            src.id,
+                            tgt.id,
+                            relation.value,
+                            clean_proto,
+                            summary.strip(),
+                            status.value,
+                            init_conf,
+                            source.strip() or "agent_update",
+                            reference_ref,
+                            created_by,
+                            now,
+                            now,
+                        ),
+                    )
+                rec = self._fetch_interaction(cur, interaction_id)
+            conn.commit()
+            assert rec is not None
+            return rec
+
+    def list_interactions(
+        self,
+        *,
+        subject: str | None = None,
+        status: ResponsibilityStatus | None = None,
+        limit: int = 100,
+    ) -> list[SubjectInteraction]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if subject:
+            s_slug = slugify(subject)
+            s_name = subject.strip()
+            clauses.append(
+                "(src.slug = %s OR LOWER(src.name) = LOWER(%s) "
+                "OR tgt.slug = %s OR LOWER(tgt.name) = LOWER(%s))"
+            )
+            params.extend([s_slug, s_name, s_slug, s_name])
+        if status:
+            clauses.append("i.status = %s")
+            params.append(status.value)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(limit)
+        with self._lock:
+            conn = self._connect()
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    SELECT i.*,
+                           src.slug AS source_subject_slug, src.name AS source_subject_name,
+                           tgt.slug AS target_subject_slug, tgt.name AS target_subject_name
+                    FROM subject_interactions i
+                    JOIN subjects src ON src.id = i.source_subject_id
+                    JOIN subjects tgt ON tgt.id = i.target_subject_id
+                    {where}
+                    ORDER BY i.updated_at DESC
+                    LIMIT %s
+                    """,
+                    tuple(params),
+                )
+                rows = cur.fetchall()
+            return [row_to_interaction(r) for r in rows]
+
+    def confirm_interaction(
+        self,
+        *,
+        interaction_id: str,
+        confirmed_by: str,
+        summary: str | None = None,
+        protocol: str | None = None,
+    ) -> SubjectInteraction | None:
+        now = utc_now()
+        with self._lock:
+            conn = self._connect()
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT * FROM subject_interactions WHERE id = %s", (interaction_id,)
+                )
+                existing = cur.fetchone()
+                if not existing:
+                    return None
+                new_summary = summary.strip() if summary else existing["summary"]
+                new_proto = protocol.strip() if protocol else existing["protocol"]
+                cur.execute(
+                    """
+                    UPDATE subject_interactions
+                    SET status = 'verified', confidence = 0.95, summary = %s, protocol = %s, updated_at = %s
+                    WHERE id = %s
+                    """,
+                    (new_summary, new_proto, now, interaction_id),
+                )
+                rec = self._fetch_interaction(cur, interaction_id)
+            conn.commit()
+            return rec
+
+    def flag_interaction_stale(
+        self,
+        *,
+        interaction_id: str,
+        flagged_by: str,
+        reason: str,
+    ) -> SubjectInteraction | None:
+        now = utc_now()
+        with self._lock:
+            conn = self._connect()
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT confidence FROM subject_interactions WHERE id = %s", (interaction_id,)
+                )
+                existing = cur.fetchone()
+                if not existing:
+                    return None
+                new_conf = min(float(existing["confidence"]), 0.25)
+                cur.execute(
+                    """
+                    UPDATE subject_interactions
+                    SET status = 'stale', confidence = %s, updated_at = %s
+                    WHERE id = %s
+                    """,
+                    (new_conf, now, interaction_id),
+                )
+                rec = self._fetch_interaction(cur, interaction_id)
+            conn.commit()
+            return rec
+
+    def get_system_topology(self, subject_name_or_slug: str) -> SystemTopology | None:
+        with self._lock:
+            conn = self._connect()
+            with conn.cursor() as cur:
+                row = self._find_subject_by_name_or_alias(cur, subject_name_or_slug)
+                if not row:
+                    return None
+                subject = self._row_to_subject(row)
+                cur.execute("SELECT * FROM subjects")
+                subjects_by_id = {r["id"]: self._row_to_subject(r) for r in cur.fetchall()}
+                cur.execute(
+                    """
+                    SELECT i.*,
+                           src.slug AS source_subject_slug, src.name AS source_subject_name,
+                           tgt.slug AS target_subject_slug, tgt.name AS target_subject_name
+                    FROM subject_interactions i
+                    JOIN subjects src ON src.id = i.source_subject_id
+                    JOIN subjects tgt ON tgt.id = i.target_subject_id
+                    WHERE (i.source_subject_id = %s OR i.target_subject_id = %s) AND i.status != 'stale'
+                    ORDER BY i.confidence DESC, i.updated_at DESC
+                    """,
+                    (subject.id, subject.id),
+                )
+                interactions = [row_to_interaction(r) for r in cur.fetchall()]
+                cur.execute(
+                    """
+                    SELECT r.subject_id, p.handle, r.relation
+                    FROM responsibilities r
+                    JOIN people p ON p.id = r.person_id
+                    WHERE r.status != 'stale' AND p.active = TRUE
+                    ORDER BY r.confidence DESC
+                    """
+                )
+                owner_rows = cur.fetchall()
+        top_owners: dict[str, list[str]] = {}
+        for ow in owner_rows:
+            bucket = top_owners.setdefault(ow["subject_id"], [])
+            label = f"@{ow['handle']} ({ow['relation']})"
+            if label not in bucket and len(bucket) < 3:
+                bucket.append(label)
+        return build_system_topology(subject, interactions, subjects_by_id, top_owners)

@@ -21,10 +21,22 @@ import httpx
 
 from org_atlas.config import Settings
 from org_atlas.connectors._common import IdentityResolver, parse_codeowners, request_with_retry
-from org_atlas.connectors.base import OwnershipRecord, PersonRecord
+from org_atlas.connectors.base import (
+    DecisionSyncRecord,
+    InteractionSyncRecord,
+    OwnershipRecord,
+    PersonRecord,
+)
 from org_atlas.models import RelationType, SubjectType, utc_now
+from org_atlas.repo_scan import (
+    ADR_DIRS,
+    MANIFEST_FILENAME,
+    parse_adr_markdown,
+    parse_org_atlas_manifest,
+)
 
-_ADO_SCOPE = "499b84ac-1321-427f-aa17-267ca6975798/.default"
+ADO_SCOPE = "499b84ac-1321-427f-aa17-267ca6975798/.default"
+_ADO_SCOPE = ADO_SCOPE
 _API = "api-version=7.1"
 _CODEOWNERS_PATHS = ("/CODEOWNERS", "/.azuredevops/CODEOWNERS", "/.github/CODEOWNERS", "/docs/CODEOWNERS")
 _APPROVING_VOTES = (5, 10)
@@ -40,6 +52,7 @@ class AzureDevOpsConnector:
         *,
         http_client: httpx.Client | None = None,
         credential: Any = None,
+        access_token: str | None = None,
     ) -> None:
         if not settings.azure_devops_org_url:
             raise ValueError("AzureDevOpsConnector requires ORG_ATLAS_AZURE_DEVOPS_ORG_URL.")
@@ -47,6 +60,7 @@ class AzureDevOpsConnector:
         self.org_url = settings.azure_devops_org_url.rstrip("/")
         self._client = http_client or httpx.Client(timeout=30.0)
         self._credential = credential
+        self._access_token = access_token
         self.identities = IdentityResolver(settings.identity_map)
 
     @property
@@ -57,6 +71,10 @@ class AzureDevOpsConnector:
 
     def _headers(self) -> dict[str, str]:
         headers = {"Accept": "application/json"}
+        if self._access_token:
+            # Explicit delegated token (e.g. Entra ID OBO) takes precedence over PAT/MSI
+            headers["Authorization"] = f"Bearer {self._access_token}"
+            return headers
         pat = self.settings.azure_devops_pat
         if pat:
             headers["Authorization"] = "Basic " + base64.b64encode(f":{pat}".encode()).decode()
@@ -87,7 +105,7 @@ class AzureDevOpsConnector:
         names: list[str] = []
         token: str | None = None
         while True:
-            params = {"$top": 100}
+            params: dict[str, Any] = {"$top": 100}
             if token:
                 params["continuationToken"] = token
             resp = self._get(f"{self.org_url}/_apis/projects?{_API}", params)
@@ -228,6 +246,43 @@ class AzureDevOpsConnector:
                     reference_ref=f"ado:{project}/workitem/{item['id']}/{handle}",
                 )
 
+    def _team_admins(self, project: str) -> Iterator[OwnershipRecord]:
+        encoded_project = quote(project, safe="")
+        resp = self._get(f"{self.org_url}/_apis/projects/{encoded_project}/teams?{_API}")
+        if resp.status_code in (403, 404):
+            return
+        resp.raise_for_status()
+        access_url = f"{self.org_url}/{encoded_project}/_settings/permissions"
+        for team in resp.json().get("value", []):
+            team_id = team.get("id")
+            team_name = (team.get("name") or project).strip()
+            if not team_id:
+                continue
+            mresp = self._get(
+                f"{self.org_url}/_apis/projects/{encoded_project}/teams/{team_id}/members?{_API}"
+            )
+            if mresp.status_code in (403, 404):
+                continue
+            mresp.raise_for_status()
+            for member in mresp.json().get("value", []):
+                if not member.get("isTeamAdmin"):
+                    continue
+                handle, name = self._person(member.get("identity"))
+                if not handle:
+                    continue
+                yield OwnershipRecord(
+                    person_handle=handle,
+                    person_name=name,
+                    subject_name=project,
+                    subject_type=SubjectType.DOMAIN,
+                    relation=RelationType.GRANTS_ACCESS,
+                    summary=f"Azure DevOps team admin for {team_name} in {project}",
+                    reference_ref=f"ado:{project}/team/{team_id}/admin/{handle}",
+                    confidence=0.75,
+                    access_request_url=access_url,
+                    approval_group=team_name,
+                )
+
     # -- Connector protocol -------------------------------------------------
 
     def fetch_people(self) -> Iterator[PersonRecord]:
@@ -244,3 +299,72 @@ class AzureDevOpsConnector:
             yield from self._pull_requests(project)
             if self.settings.azure_devops_include_work_items:
                 yield from self._work_items(project)
+            if self.settings.azure_devops_include_project_admins:
+                yield from self._team_admins(project)
+
+    def _enabled_repos(self, project: str) -> list[dict[str, Any]]:
+        resp = self._get(f"{self._project_url(project)}/git/repositories?{_API}")
+        if resp.status_code in (403, 404):
+            return []
+        resp.raise_for_status()
+        return [r for r in resp.json().get("value", []) if not r.get("isDisabled")]
+
+    def fetch_decisions(self) -> Iterator[DecisionSyncRecord]:
+        if not self.settings.azure_devops_include_repo_metadata:
+            return
+        for project in self._projects():
+            for repo in self._enabled_repos(project):
+                base = f"{self._project_url(project)}/git/repositories/{repo['id']}/items"
+                web_base = repo.get("webUrl") or ""
+                for adr_dir in ADR_DIRS:
+                    list_resp = self._get(
+                        f"{base}?{_API}",
+                        {"scopePath": f"/{adr_dir}", "recursionLevel": "OneLevel"},
+                    )
+                    if list_resp.status_code in (403, 404):
+                        continue
+                    list_resp.raise_for_status()
+                    for entry in list_resp.json().get("value", []):
+                        if entry.get("isFolder"):
+                            continue
+                        item_path = str(entry.get("path") or "")
+                        if not item_path.lower().endswith(".md"):
+                            continue
+                        blob_resp = self._get(
+                            f"{base}?{_API}",
+                            {"path": item_path, "includeContent": "true", "$format": "json"},
+                        )
+                        if blob_resp.status_code in (403, 404):
+                            continue
+                        blob_resp.raise_for_status()
+                        content = str(blob_resp.json().get("content") or "")
+                        rel_path = item_path.lstrip("/")
+                        source_url = f"{web_base}?path=/{quote(rel_path)}" if web_base else None
+                        rec = parse_adr_markdown(
+                            content,
+                            filename=rel_path,
+                            source_path=rel_path,
+                            source_url=source_url,
+                            subject_name=repo["name"],
+                            subject_type=SubjectType.REPO,
+                        )
+                        if rec is not None:
+                            yield rec
+
+    def fetch_interactions(self) -> Iterator[InteractionSyncRecord]:
+        if not self.settings.azure_devops_include_repo_metadata:
+            return
+        for project in self._projects():
+            for repo in self._enabled_repos(project):
+                base = f"{self._project_url(project)}/git/repositories/{repo['id']}/items"
+                resp = self._get(
+                    f"{base}?{_API}",
+                    {"path": f"/{MANIFEST_FILENAME}", "includeContent": "true", "$format": "json"},
+                )
+                if resp.status_code in (403, 404):
+                    continue
+                resp.raise_for_status()
+                raw = str(resp.json().get("content") or "")
+                if not raw.strip():
+                    continue
+                yield from parse_org_atlas_manifest(raw, default_subject=repo["name"])

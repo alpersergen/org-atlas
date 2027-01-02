@@ -50,6 +50,10 @@ class Settings(BaseSettings):
     # password (put user=<entra principal> in the DSN). Defaults sslmode to "require".
     postgres_use_entra_auth: bool = False
     postgres_sslmode: str | None = None
+    # Azure SQL Database / SQL Server (install org-atlas[azure-sql], plus [azure] for Entra auth)
+    azure_sql_connection_string: str | None = None
+    azure_sql_schema: str = "dbo"
+    azure_sql_use_entra_auth: bool = False
 
     # Search / RAG index backend ("store", "azure_ai_search", "aws_opensearch", "gcp_vertex_search")
     search_provider: str = "store"
@@ -70,6 +74,8 @@ class Settings(BaseSettings):
     # Azure Entra ID shortcut settings (used when ORG_ATLAS_AUTH_PROVIDER=azure_entra)
     azure_tenant_id: str | None = None
     azure_client_id: str | None = None
+    # Confidential client secret used only for Entra ID On-Behalf-Of (OBO) token exchange
+    azure_client_secret: str | None = None
     azure_login_host: str = "https://login.microsoftonline.com"
 
     # Azure AI Search settings (used when ORG_ATLAS_SEARCH_PROVIDER=azure_ai_search)
@@ -110,6 +116,19 @@ class Settings(BaseSettings):
     # Fetch mailbox time zones (one extra call per user; needs MailboxSettings.Read)
     azure_graph_include_timezone: bool = False
 
+    # Entra ID access-control discovery (connector: `org-atlas sync azure_entra_access`)
+    azure_access_include_apps: bool = True
+    azure_access_include_groups: bool = True
+    azure_access_group_prefixes: StrList = Field(default_factory=list)
+    azure_access_include_packages: bool = True
+    azure_access_myaccess_url: str = "https://myaccess.microsoft.com"
+
+    # Azure RBAC access-control discovery (connector: `org-atlas sync azure_rbac`)
+    azure_rbac_subscription_ids: StrList = Field(default_factory=list)
+    azure_rbac_arm_endpoint: str = "https://management.azure.com"
+    azure_rbac_access_token: str | None = None
+    azure_rbac_include_resource_groups: bool = True
+
     # Maps external identities (Jira accountId, ADO descriptor/unique name, CODEOWNERS
     # @handle, ...) to Org Atlas handles. JSON object, e.g. {"5b10ac8d82e05b22cc7d4ef5": "deniz@corp.com"}
     identity_map: dict[str, str] = Field(default_factory=dict)
@@ -122,6 +141,9 @@ class Settings(BaseSettings):
     azure_devops_include_work_items: bool = True
     azure_devops_wiql: str | None = None
     azure_devops_max_items: int = 1000
+    azure_devops_include_project_admins: bool = False
+    # Opt-in remote pull of docs/adr/*.md (and adr/, docs/decisions/) and .org-atlas.json
+    azure_devops_include_repo_metadata: bool = False
 
     # Jira connector settings (connector: `org-atlas sync jira`)
     jira_base_url: str | None = None
@@ -133,6 +155,7 @@ class Settings(BaseSettings):
     jira_max_results: int = 100
     jira_projects: StrList = Field(default_factory=list)  # comma-separated or JSON keys; empty = all
     jira_max_issues: int = 1000
+    jira_include_project_admins: bool = False
 
     # Telemetry: "none", "azure_monitor" (org-atlas[azure-monitor]) or "otlp" (org-atlas[otel])
     telemetry_exporter: str = "none"
@@ -163,3 +186,14 @@ class Settings(BaseSettings):
     default_inferred_confidence: float = 0.55
     evidence_confidence_boost: float = 0.08
     max_inferred_confidence: float = 0.85
+
+
+class HookSettings(BaseSettings):
+    """Environment configuration for optional git hook submissions."""
+
+    model_config = SettingsConfigDict(env_prefix="ORG_ATLAS_", extra="ignore")
+
+    url: str = "http://127.0.0.1:8765"
+    token: str | None = None
+    subject: str | None = None
+    summary: str | None = None

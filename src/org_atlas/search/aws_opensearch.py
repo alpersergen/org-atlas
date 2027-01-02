@@ -8,34 +8,15 @@ Supports:
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
 from typing import Any
 
 import httpx
 
 from org_atlas.config import Settings
 from org_atlas.embeddings.base import EmbeddingProvider
-from org_atlas.models import (
-    Person,
-    RelationType,
-    Responsibility,
-    ResponsibilityStatus,
-    SearchHit,
-    Subject,
-    SubjectType,
-    utc_now,
-)
-from org_atlas.search.base import SearchDocument
+from org_atlas.models import RelationType, SearchHit, SubjectType, utc_now
+from org_atlas.search.base import SearchDocument, build_search_hit
 from org_atlas.storage.base import OrgStore
-
-
-def _parse_dt(raw: str | None) -> datetime | None:
-    if not raw:
-        return None
-    dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt
 
 
 class AwsOpenSearchIndex:
@@ -124,6 +105,11 @@ class AwsOpenSearchIndex:
                     "subject_type": {"type": "keyword"},
                     "subject_aliases": {"type": "text"},
                     "subject_description": {"type": "text"},
+                    "subject_access_request_url": {"type": "keyword"},
+                    "subject_approval_group": {
+                        "type": "text",
+                        "fields": {"raw": {"type": "keyword"}},
+                    },
                     "relation": {"type": "keyword"},
                     "status": {"type": "keyword"},
                     "confidence": {"type": "float"},
@@ -166,11 +152,14 @@ class AwsOpenSearchIndex:
         *,
         limit: int = 10,
         subject_type: SubjectType | None = None,
+        relation: RelationType | None = None,
         include_stale: bool = True,
     ) -> list[SearchHit]:
         filters: list[dict[str, Any]] = []
         if subject_type:
             filters.append({"term": {"subject_type": subject_type.value}})
+        if relation:
+            filters.append({"term": {"relation": relation.value}})
         if not include_stale:
             filters.append({"bool": {"must_not": [{"term": {"status": "stale"}}]}})
 
@@ -218,66 +207,20 @@ class AwsOpenSearchIndex:
         resp.raise_for_status()
 
         now = utc_now()
-        stale_days = max(1, self.settings.stale_after_days)
         hits: list[SearchHit] = []
         for entry in resp.json().get("hits", {}).get("hits", []):
             src = entry.get("_source", {})
             raw_score = float(entry.get("_score") or 0.0)
-            status = ResponsibilityStatus(src.get("status", "inferred"))
-            updated_at = _parse_dt(src.get("updated_at")) or now
-            last_verified_at = _parse_dt(src.get("last_verified_at"))
-            anchor = last_verified_at or updated_at
-            age_days = max(0.0, (now - anchor).total_seconds() / 86400.0)
-            is_stale = status == ResponsibilityStatus.STALE or age_days > stale_days
-            freshness = max(0.35, 1.0 - (age_days / (stale_days * 2.5)))
-
-            person = (
-                self.store.get_person(src["person_handle"]) if self.store else None
-            ) or Person(
-                id=src.get("person_id") or src["person_handle"],
-                handle=src["person_handle"],
-                name=src.get("person_name") or src["person_handle"],
-                role=src.get("person_role") or None,
-                team=src.get("person_team") or None,
-                timezone=src.get("person_timezone") or None,
-                async_prefs=src.get("person_async_prefs") or None,
-            )
-            subject = Subject(
-                id=src.get("subject_id") or src["subject_slug"],
-                slug=src["subject_slug"],
-                name=src["subject_name"],
-                type=SubjectType(src.get("subject_type", "domain")),
-                description=src.get("subject_description") or "",
-                aliases=src.get("subject_aliases") or [],
-            )
-            responsibility = Responsibility(
-                id=src.get("id") or entry.get("_id", ""),
-                person_id=person.id,
-                person_handle=person.handle,
-                person_name=person.name,
-                subject_id=subject.id,
-                subject_slug=subject.slug,
-                subject_name=subject.name,
-                subject_type=subject.type,
-                relation=RelationType(src.get("relation", "knows")),
-                summary=src.get("summary", ""),
-                confidence=float(src.get("confidence", 0.55)),
-                status=status,
-                evidence_count=int(src.get("evidence_count", 0)),
-                last_verified_at=last_verified_at,
-                updated_at=updated_at,
-            )
             hits.append(
-                SearchHit(
-                    score=round(raw_score, 4),
-                    keyword_score=round(raw_score, 4),
-                    semantic_score=round(raw_score, 4),
-                    freshness_factor=round(freshness, 4),
-                    is_stale=is_stale,
-                    responsibility=responsibility,
-                    person=person,
-                    subject=subject,
-                    recent_evidence=[],
+                build_search_hit(
+                    src,
+                    doc_id=src.get("id") or entry.get("_id", ""),
+                    score=raw_score,
+                    keyword_score=raw_score,
+                    semantic_score=raw_score,
+                    stale_after_days=self.settings.stale_after_days,
+                    store=self.store,
+                    now=now,
                 )
             )
         return hits

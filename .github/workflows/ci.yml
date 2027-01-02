@@ -22,6 +22,16 @@ jobs:
       - name: Run tests
         run: uv run --python ${{ matrix.python-version }} pytest -v
 
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install dependencies (all extras)
+        run: uv sync --all-extras
+      - name: Type check (ty)
+        run: uv run ty check
+
   build:
     runs-on: ubuntu-latest
     steps:

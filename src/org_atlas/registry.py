@@ -31,7 +31,7 @@ def load_provider_class(group: str, name: str) -> type[Any]:
     available = sorted(ep.name for ep in discovered)
     raise ValueError(
         f"Unknown provider '{name}' in group '{group}'. "
-        f"Available entry points: {available or ['(none — install org-atlas package)']}"
+        f"Available entry points: {available or ['(none - install org-atlas package)']}"
     )
 
 

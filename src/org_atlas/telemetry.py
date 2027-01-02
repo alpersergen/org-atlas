@@ -12,22 +12,28 @@ import logging
 import os
 import time
 from collections.abc import Callable
-from typing import Any, TypeVar
+from typing import Any, ParamSpec, TypeVar
 
 from org_atlas import __version__
 from org_atlas.config import Settings
 
+metrics: Any = None
+trace: Any = None
 try:
-    from opentelemetry import metrics, trace
+    from opentelemetry import metrics as _otel_metrics
+    from opentelemetry import trace as _otel_trace
     from opentelemetry.trace import Status, StatusCode
+
+    metrics = _otel_metrics
+    trace = _otel_trace
 except ImportError:  # pragma: no cover - exercised when the extra is not installed
-    metrics = None  # type: ignore[assignment]
-    trace = None  # type: ignore[assignment]
+    pass
 
 _LOGGER = logging.getLogger(__name__)
 _SCOPE = "org_atlas"
 _configured = False
-F = TypeVar("F", bound=Callable[..., Any])
+P = ParamSpec("P")
+R = TypeVar("R")
 
 
 def configure_telemetry(settings: Settings) -> bool:
@@ -46,6 +52,7 @@ def configure_telemetry(settings: Settings) -> bool:
                 kwargs["connection_string"] = settings.applicationinsights_connection_string
             configure_azure_monitor(**kwargs)
         elif exporter == "otlp":
+            assert trace is not None and metrics is not None
             from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
             from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
             from opentelemetry.sdk.metrics import MeterProvider
@@ -91,14 +98,14 @@ def _instrument(kind: str, name: str, description: str, unit: str = "") -> Any:
     return factory(name, unit=unit, description=description)
 
 
-def instrument_tool(fn: F) -> F:
+def instrument_tool(fn: Callable[P, R]) -> Callable[P, R]:
     """Wrap an MCP tool with a span and ``org_atlas.mcp.tool.duration`` (ms) histogram."""
     if trace is None:
         return fn
-    tool = fn.__name__
+    tool = getattr(fn, "__name__", "<tool>")
 
     @functools.wraps(fn)
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
         start = time.perf_counter()
         outcome = "ok"
         with _tracer().start_as_current_span(f"mcp.tool {tool}") as span:
@@ -115,7 +122,7 @@ def instrument_tool(fn: F) -> F:
                     "histogram", "org_atlas.mcp.tool.duration", "MCP tool latency", "ms"
                 ).record((time.perf_counter() - start) * 1000.0, {"tool": tool, "outcome": outcome})
 
-    return wrapper  # type: ignore[return-value]
+    return wrapper
 
 
 def record_auth_failure(provider: str, reason: str) -> None:

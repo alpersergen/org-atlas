@@ -893,7 +893,10 @@
             </div>
             <div class="search-meta-row">
               <div id="search-type-chips" class="chips"></div>
-              <label class="toggle"><input id="include-stale-toggle" type="checkbox" checked /> Include stale</label>
+              <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;">
+                <label class="toggle"><input id="access-only-toggle" type="checkbox" /> Access controls only</label>
+                <label class="toggle"><input id="include-stale-toggle" type="checkbox" checked /> Include stale</label>
+              </div>
             </div>
             <div id="quick-suggestions" class="chips" style="margin-top:10px;"></div>
           </div>
@@ -1052,6 +1055,7 @@
             <select id="prop-relation">
               <option value="owns">owns</option>
               <option value="maintains" selected>maintains</option>
+              <option value="grants_access">grants_access</option>
               <option value="reviews">reviews</option>
               <option value="knows">knows</option>
               <option value="escalation">escalation</option>
@@ -1075,6 +1079,17 @@
         <button class="btn" data-close-modal="propose-backdrop" type="button">Cancel</button>
         <button class="btn btn-primary" id="submit-propose-btn" type="button">Submit as inferred</button>
       </div>
+    </div>
+  </div>
+
+  <!-- System Details Modal (ADRs & Interactions) -->
+  <div id="system-detail-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="System details">
+    <div class="modal" style="max-width:740px;">
+      <div class="modal-head">
+        <span id="system-detail-title">System Details</span>
+        <button class="btn btn-ghost btn-sm" data-close-modal="system-detail-backdrop" type="button">✕</button>
+      </div>
+      <div id="system-detail-body" class="modal-body" style="max-height:74vh;overflow-y:auto;"></div>
     </div>
   </div>
 
@@ -1118,6 +1133,11 @@
       return String(str ?? "").replace(/[&<>"']/g, (m) => (
         {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]
       ));
+    }
+
+    function safeHttpUrl(url) {
+      const raw = String(url || "").trim();
+      return /^https?:\/\//i.test(raw) ? raw : null;
     }
 
     function avatarColor(key) {
@@ -1268,58 +1288,14 @@
 
     /* Stats, People, Subjects */
     async function loadStatsAndCatalog() {
-      try {
-        const [stats, peopleRes] = await Promise.all([
-          api("/api/stats"),
-          api("/api/people"),
-        ]);
-        state.stats = stats;
-        state.people = peopleRes.people || [];
-      } catch (e) {
-        // Fallback for older server missing /api/stats
-        const [peopleRes, allResp] = await Promise.all([
-          api("/api/people"),
-          api("/api/responsibilities?limit=200"),
-        ]);
-        state.people = peopleRes.people || [];
-        const items = allResp.items || [];
-        const teamsMap = {};
-        state.people.forEach((p) => { if (p.team) teamsMap[p.team] = (teamsMap[p.team] || 0) + 1; });
-        state.stats = {
-          people_count: state.people.length,
-          subjects_count: new Set(items.map((r) => r.subject_id)).size,
-          teams: Object.entries(teamsMap).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
-          responsibilities: {
-            total: items.length,
-            verified: items.filter((r) => r.status === "verified").length,
-            inferred: items.filter((r) => r.status === "inferred").length,
-            stale: items.filter((r) => r.status === "stale").length,
-          },
-        };
-      }
-
-      try {
-        const subRes = await api("/api/subjects");
-        state.subjects = subRes.subjects || [];
-      } catch {
-        // Fallback grouping from responsibilities
-        const allResp = await api("/api/responsibilities?limit=200");
-        const map = new Map();
-        (allResp.items || []).forEach((r) => {
-          if (!map.has(r.subject_id)) {
-            map.set(r.subject_id, {
-              id: r.subject_id, slug: r.subject_slug, name: r.subject_name, type: r.subject_type,
-              description: "", aliases: [], owner_count: 0, verified_count: 0, inferred_count: 0, stale_count: 0, owners: [],
-            });
-          }
-          const s = map.get(r.subject_id);
-          if (r.status === "verified") { s.verified_count++; s.owner_count++; }
-          else if (r.status === "inferred") { s.inferred_count++; s.owner_count++; }
-          else s.stale_count++;
-          s.owners.push({ person_handle: r.person_handle, person_name: r.person_name, relation: r.relation, status: r.status, confidence: r.confidence, latest_source: r.latest_source });
-        });
-        state.subjects = Array.from(map.values());
-      }
+      const [stats, peopleRes, subRes] = await Promise.all([
+        api("/api/stats"),
+        api("/api/people"),
+        api("/api/subjects"),
+      ]);
+      state.stats = stats;
+      state.people = peopleRes.people || [];
+      state.subjects = subRes.subjects || [];
 
       renderKpis();
       renderTeamChips();
@@ -1429,6 +1405,7 @@
           include_stale: $("include-stale-toggle").checked ? "true" : "false",
         });
         if (state.searchType) params.set("subject_type", state.searchType);
+        if ($("access-only-toggle").checked) params.set("relation", "grants_access");
         const data = await api(`/api/search?${params}`);
         showError("");
         if (!data.results.length) {
@@ -1463,6 +1440,8 @@
                 <div style="margin-top:11px;">
                   <strong>${esc(hit.subject.name)}</strong>
                   <span class="pill" style="margin-left:4px;">${esc(hit.subject.type)}</span>
+                  ${hit.subject.approval_group ? `<span class="pill" style="margin-left:4px;">Approval: ${esc(hit.subject.approval_group)}</span>` : ""}
+                  ${safeHttpUrl(hit.subject.access_request_url) ? `<a class="btn btn-sm" style="margin-left:6px;text-decoration:none;" href="${esc(safeHttpUrl(hit.subject.access_request_url))}" target="_blank" rel="noopener noreferrer">Request access ↗</a>` : ""}
                   <div style="margin-top:4px;color:var(--text-2);">${esc(r.summary)}</div>
                 </div>
                 <div class="async-callout">
@@ -1824,6 +1803,12 @@
             <span class="pill relation">${esc(s.type)}</span>
           </div>
           ${s.description ? `<div class="muted" style="font-size:0.83rem;">${esc(s.description)}</div>` : ""}
+          ${(s.approval_group || safeHttpUrl(s.access_request_url)) ? `
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              ${s.approval_group ? `<span class="pill">Approval: ${esc(s.approval_group)}</span>` : ""}
+              ${safeHttpUrl(s.access_request_url) ? `<a class="btn btn-sm" style="text-decoration:none;" href="${esc(safeHttpUrl(s.access_request_url))}" target="_blank" rel="noopener noreferrer">Request access ↗</a>` : ""}
+            </div>
+          ` : ""}
           ${(s.aliases || []).length ? `<div class="chips">${s.aliases.map((a) => `<span class="pill">${esc(a)}</span>`).join("")}</div>` : ""}
           <div style="display:flex;gap:5px;flex-wrap:wrap;">
             ${s.verified_count ? `<span class="pill verified num">${s.verified_count} verified</span>` : ""}
@@ -1841,12 +1826,18 @@
           </div>
           <div class="row" style="margin-top:auto;padding-top:6px;">
             <span class="muted num" style="font-size:0.75rem;">${s.owner_count} active edge${s.owner_count === 1 ? "" : "s"}</span>
-            <button class="btn btn-sm" type="button" data-lookup="${esc(s.name)}">View owners →</button>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-sm" type="button" data-details="${esc(s.slug)}">Details</button>
+              <button class="btn btn-sm" type="button" data-lookup="${esc(s.name)}">View owners →</button>
+            </div>
           </div>
         </div>
       `).join("");
 
       wireActionButtons($("systems-grid"));
+      $("systems-grid").querySelectorAll("[data-details]").forEach((btn) => {
+        btn.addEventListener("click", () => openSystemDetails(btn.dataset.details));
+      });
       $("systems-grid").querySelectorAll("[data-lookup]").forEach((btn) => {
         btn.addEventListener("click", () => {
           $("search-input").value = btn.dataset.lookup;
@@ -1854,6 +1845,101 @@
           runSearch();
         });
       });
+    }
+
+    async function openSystemDetails(slug) {
+      $("system-detail-title").textContent = slug;
+      $("system-detail-body").innerHTML = `<div class="muted">Loading decisions and interactions...</div>`;
+      openModal("system-detail-backdrop");
+      try {
+        const data = await api(`/api/subjects/${encodeURIComponent(slug)}/topology`);
+        const s = data.subject;
+        $("system-detail-title").textContent = `${s.name} (${s.type})`;
+
+        const renderConnList = (items, emptyMsg) => {
+          if (!items.length) return `<div class="muted" style="font-size:0.83rem;">${esc(emptyMsg)}</div>`;
+          return items.map((c) => {
+            const inter = c.interaction;
+            const owners = (c.top_owners || []).map((o) => `<span class="pill">${esc(o)}</span>`).join(" ");
+            return `
+              <div class="card" style="margin-bottom:8px;padding:12px;">
+                <div class="row">
+                  <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                    <button class="btn btn-sm btn-ghost" style="padding:2px 6px;font-weight:700;" type="button" data-jump-sys="${esc(c.subject.slug)}">${esc(c.subject.name)}</button>
+                    <span class="pill relation">${esc(inter.relation)}</span>
+                    ${inter.protocol ? `<span class="pill mono">${esc(inter.protocol)}</span>` : ""}
+                    <span class="pill ${esc(inter.status)}">${esc(inter.status)}</span>
+                  </div>
+                  <div style="display:flex;gap:4px;">
+                    ${inter.status !== "verified" ? `<button class="btn btn-sm btn-confirm" type="button" data-confirm-int="${esc(inter.id)}">Confirm</button>` : ""}
+                    ${inter.status !== "stale" ? `<button class="btn btn-sm btn-danger" type="button" data-stale-int="${esc(inter.id)}">Stale</button>` : ""}
+                  </div>
+                </div>
+                <div style="margin-top:5px;font-size:0.84rem;color:var(--text-2);">${esc(inter.summary)}</div>
+                ${owners ? `<div style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap;"><span class="muted" style="font-size:0.75rem;">Owners:</span> ${owners}</div>` : ""}
+              </div>
+            `;
+          }).join("");
+        };
+
+        const decisions = data.decisions || [];
+        const decHtml = decisions.length ? decisions.map((d) => `
+          <div class="card" style="margin-bottom:10px;padding:13px;">
+            <div class="row">
+              <div>
+                <span class="pill mono">${esc(d.adr_key)}</span>
+                <strong style="margin-left:6px;">${esc(d.title)}</strong>
+              </div>
+              <div style="display:flex;gap:5px;align-items:center;">
+                <span class="pill ${d.status === "accepted" ? "verified" : d.status === "proposed" ? "inferred" : "stale"}">${esc(d.status)}</span>
+                ${d.decided_at ? `<span class="muted" style="font-size:0.75rem;">${esc(d.decided_at)}</span>` : ""}
+              </div>
+            </div>
+            <div style="margin-top:8px;font-size:0.83rem;"><strong>Context:</strong> ${esc(d.context)}</div>
+            <div style="margin-top:5px;font-size:0.83rem;"><strong>Decision:</strong> ${esc(d.decision)}</div>
+            ${d.consequences ? `<div style="margin-top:5px;font-size:0.83rem;"><strong>Consequences:</strong> ${esc(d.consequences)}</div>` : ""}
+            <div style="margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <span class="pill source">${esc(d.source)}</span>
+              ${d.source_path ? `<span class="muted mono" style="font-size:0.74rem;">${esc(d.source_path)}</span>` : ""}
+              ${safeHttpUrl(d.source_url) ? `<a class="btn btn-sm" style="text-decoration:none;" href="${esc(safeHttpUrl(d.source_url))}" target="_blank" rel="noopener noreferrer">Open ADR ↗</a>` : ""}
+            </div>
+          </div>
+        `).join("") : `<div class="muted" style="font-size:0.83rem;">No architectural decisions recorded yet.</div>`;
+
+        $("system-detail-body").innerHTML = `
+          <div>
+            <h4 style="margin:0 0 8px;">Upstream (calls / depends on)</h4>
+            ${renderConnList(data.upstream || [], "No upstream dependencies recorded.")}
+          </div>
+          <div>
+            <h4 style="margin:8px 0 8px;">Downstream (blast radius)</h4>
+            ${renderConnList(data.downstream || [], "No downstream consumers recorded.")}
+          </div>
+          <div>
+            <h4 style="margin:8px 0 8px;">Architecture Decisions (ADRs)</h4>
+            ${decHtml}
+          </div>
+        `;
+        $("system-detail-body").querySelectorAll("[data-jump-sys]").forEach((b) => {
+          b.addEventListener("click", () => openSystemDetails(b.dataset.jumpSys));
+        });
+        $("system-detail-body").querySelectorAll("[data-confirm-int]").forEach((b) => {
+          b.addEventListener("click", async () => {
+            await api(`/api/interactions/${encodeURIComponent(b.dataset.confirmInt)}/confirm`, { method: "POST" });
+            toast("Interaction verified.");
+            openSystemDetails(slug);
+          });
+        });
+        $("system-detail-body").querySelectorAll("[data-stale-int]").forEach((b) => {
+          b.addEventListener("click", async () => {
+            await api(`/api/interactions/${encodeURIComponent(b.dataset.staleInt)}/stale?reason=Marked+stale+from+UI`, { method: "POST" });
+            toast("Interaction flagged stale.");
+            openSystemDetails(slug);
+          });
+        });
+      } catch (e) {
+        $("system-detail-body").innerHTML = `<div class="muted">Failed to load details: ${esc(e.message)}</div>`;
+      }
     }
 
     /* Review Queue */
@@ -2124,6 +2210,7 @@
 
       $("search-btn").addEventListener("click", runSearch);
       $("search-input").addEventListener("keydown", (e) => { if (e.key === "Enter") runSearch(); });
+      $("access-only-toggle").addEventListener("change", () => { if ($("search-input").value.trim()) runSearch(); });
       $("include-stale-toggle").addEventListener("change", () => { if ($("search-input").value.trim()) runSearch(); });
 
       $("org-quick-filter").addEventListener("input", (e) => { state.orgFilterText = e.target.value; renderOrgTree(); });
@@ -2171,7 +2258,7 @@
           e.preventDefault();
           openCommandPalette();
         } else if (e.key === "Escape") {
-          ["cmd-backdrop", "auth-backdrop", "stale-backdrop", "propose-backdrop"].forEach(closeModal);
+          ["cmd-backdrop", "auth-backdrop", "stale-backdrop", "propose-backdrop", "system-detail-backdrop"].forEach(closeModal);
         }
       });
     }

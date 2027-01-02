@@ -91,7 +91,13 @@ org-atlas hook install --hook pre-push --label team_hook:backend
 
 # Remove a managed hook (never deletes third-party hooks)
 org-atlas hook uninstall --hook pre-commit
+
+# Scan and push ADRs (.md), .org-atlas.json, and internal dependencies from CI
+org-atlas scan . --url "$ORG_ATLAS_URL" --token "$ORG_ATLAS_TOKEN"
 ```
+
+`org-atlas hook submit` also scans and syncs repo ADRs and interactions when
+present (pass `--no-sync-repo` to disable).
 
 Pass `ORG_ATLAS_SKIP_HOOK=1` to bypass the hook for a single command.
 
@@ -102,7 +108,7 @@ This repo ships [`.pre-commit-hooks.yaml`](../.pre-commit-hooks.yaml). Add to yo
 ```yaml
 repos:
   - repo: https://github.com/alpersergen/org-atlas
-    rev: v0.2.2
+    rev: <latest-tag>
     hooks:
       - id: org-atlas-pre-commit   # stages: [pre-commit], label: git_hook:pre_commit
       # or:

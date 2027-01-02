@@ -271,3 +271,129 @@ def test_service_syncs_writes_and_reindexes_external_index(tmp_path):
     svc.flag_stale(responsibility_id=resp.id, flagged_by="maya", reason="Handed off")
     assert rec.docs[resp.id].status.value == "stale"
     store.close()
+
+
+def test_external_search_provider_skips_store_embedding(tmp_path):
+    from org_atlas.storage.azure_sql import AzureSqlOrgStore
+    from org_atlas.storage.postgres import PostgresOrgStore
+
+    class CountingEmbedder:
+        name = "counting"
+        dimensions = 8
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def embed(self, text: str) -> list[float]:
+            self.calls += 1
+            return [0.1] * self.dimensions
+
+        def embed_batch(self, texts: list[str]) -> list[list[float]]:
+            return [self.embed(t) for t in texts]
+
+    # 1. SQLite + Azure AI Search: embedder is called once (search index only), SQL stores NULL
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"value": []})
+
+    embedder = CountingEmbedder()
+    cfg = Settings(
+        sqlite_path=tmp_path / "ext.db",
+        search_provider="azure_ai_search",
+        azure_search_endpoint="https://my-search.search.windows.net",
+        azure_search_api_key="search-key",
+        embedding_dimensions=8,
+        _env_file=None,
+    )
+    store = SQLiteOrgStore(settings=cfg, embedder=embedder)
+    index = AzureAISearchIndex(
+        cfg,
+        store=store,
+        embedder=embedder,
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    svc = OrgAtlasService(store, index)
+    resp, _ = svc.propose_responsibility(
+        person_handle="alex",
+        subject_name="billing-api",
+        summary="Owns billing API.",
+        created_by="alex",
+    )
+    assert embedder.calls == 1
+    row = store._connect().execute(
+        "SELECT embedding FROM responsibilities WHERE id = ?", (resp.id,)
+    ).fetchone()
+    assert row["embedding"] is None
+    store.close()
+
+    # 2. Postgres + external search: 0 store embed calls, NULL embedding, COALESCE in search SQL
+    class _FakeCur:
+        def __init__(self, conn, sample_row=None) -> None:
+            self.conn = conn
+            self.sample_row = sample_row
+            self.description = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> bool:
+            return False
+
+        def execute(self, sql: str, params=None) -> None:
+            self.conn.executed.append((sql, params))
+
+        def fetchone(self):
+            return self.sample_row
+
+        def fetchall(self):
+            return []
+
+    class _FakeConn:
+        closed = False
+
+        def __init__(self, sample_row=None) -> None:
+            self.executed: list[tuple[str, object]] = []
+            self.sample_row = sample_row
+
+        def cursor(self):
+            return _FakeCur(self, sample_row=self.sample_row)
+
+        def commit(self) -> None:
+            pass
+
+        def close(self) -> None:
+            self.closed = True
+
+    sample_row = {
+        "id": "res_1",
+        "relation": "owns",
+        "summary": "Owns billing.",
+        "p_name": "Alex",
+        "p_handle": "alex",
+        "p_role": None,
+        "p_team": None,
+        "s_name": "billing",
+        "s_slug": "billing",
+        "s_aliases_json": "[]",
+        "s_description": "",
+    }
+    pg_embedder = CountingEmbedder()
+    pg_conn = _FakeConn(sample_row=sample_row)
+    pg_store = PostgresOrgStore(settings=cfg, embedder=pg_embedder, conn=pg_conn)
+    with pg_conn.cursor() as cur:
+        pg_store._reindex_responsibility(cur, "res_1")
+    assert pg_embedder.calls == 0
+    assert any("embedding = NULL" in sql for sql, _ in pg_conn.executed)
+
+    pg_store.search_owners("billing")
+    assert any("COALESCE(" in sql for sql, _ in pg_conn.executed)
+
+    # 3. Azure SQL + external search: 0 store embed calls, None bound for embedding
+    az_embedder = CountingEmbedder()
+    az_conn = _FakeConn(sample_row=sample_row)
+    az_store = AzureSqlOrgStore(settings=cfg, embedder=az_embedder, conn=az_conn)
+    with az_conn.cursor() as cur:
+        az_store._reindex_responsibility(cur, "res_1")
+    assert az_embedder.calls == 0
+    update_params = [params for sql, params in az_conn.executed if "SET search_text = ?, embedding = ?" in sql]
+    assert len(update_params) == 1
+    assert update_params[0][1] is None

@@ -7,7 +7,13 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 
 from org_atlas.context import get_current_principal
-from org_atlas.models import RelationType, ResponsibilityStatus, SubjectType
+from org_atlas.models import (
+    DecisionStatus,
+    InteractionType,
+    RelationType,
+    ResponsibilityStatus,
+    SubjectType,
+)
 from org_atlas.service import OrgAtlasService
 from org_atlas.storage.base import OrgStore
 from org_atlas.telemetry import instrument_tool
@@ -27,6 +33,58 @@ def _safe_relation(value: str) -> RelationType:
         return RelationType.KNOWS
 
 
+def _format_search_hits(query: str, hits: list[Any]) -> dict[str, Any]:
+    return {
+        "query": query,
+        "count": len(hits),
+        "results": [
+            {
+                "score": h.score,
+                "is_stale": h.is_stale,
+                "person": {
+                    "handle": h.person.handle,
+                    "name": h.person.name,
+                    "role": h.person.role,
+                    "team": h.person.team,
+                    "timezone": h.person.timezone,
+                    "async_prefs": h.person.async_prefs,
+                },
+                "subject": {
+                    "slug": h.subject.slug,
+                    "name": h.subject.name,
+                    "type": h.subject.type.value,
+                    "access_request_url": h.subject.access_request_url,
+                    "approval_group": h.subject.approval_group,
+                },
+                "responsibility": {
+                    "id": h.responsibility.id,
+                    "relation": h.responsibility.relation.value,
+                    "status": h.responsibility.status.value,
+                    "confidence": round(h.responsibility.confidence, 2),
+                    "summary": h.responsibility.summary,
+                    "evidence_count": h.responsibility.evidence_count,
+                    "latest_source": h.responsibility.latest_source,
+                    "last_verified_at": (
+                        h.responsibility.last_verified_at.isoformat()
+                        if h.responsibility.last_verified_at
+                        else None
+                    ),
+                },
+                "recent_evidence": [
+                    {
+                        "source": e.source,
+                        "summary": e.summary,
+                        "reference_ref": e.reference_ref,
+                        "created_at": e.created_at.isoformat(),
+                    }
+                    for e in h.recent_evidence
+                ],
+            }
+            for h in hits
+        ],
+    }
+
+
 def register_tools(mcp: MCPServer, store: OrgAtlasService | OrgStore) -> None:
     """Register all Org Atlas lookup and async contribution tools on an MCPServer."""
 
@@ -38,67 +96,46 @@ def register_tools(mcp: MCPServer, store: OrgAtlasService | OrgStore) -> None:
         query: str,
         limit: int = 8,
         subject_type: str | None = None,
+        relation: str | None = None,
         include_stale: bool = True,
     ) -> dict[str, Any]:
-        """Find who owns, maintains, reviews, or knows about a system, repo, or topic.
+        """Find who owns, maintains, grants access to, reviews, or knows about a system, repo, or topic.
 
         Combines keyword (FTS5), semantic vector similarity, relation authority,
         confidence, and freshness decay. Use this before pinging teammates async.
+        """
+        parsed_type = _safe_subject_type(subject_type) if subject_type else None
+        parsed_relation = _safe_relation(relation) if relation else None
+        hits = store.search_owners(
+            query,
+            limit=max(1, min(limit, 25)),
+            subject_type=parsed_type,
+            relation=parsed_relation,
+            include_stale=include_stale,
+        )
+        return _format_search_hits(query, hits)
+
+    @tool
+    def who_grants_access(
+        query: str,
+        limit: int = 8,
+        subject_type: str | None = None,
+        include_stale: bool = True,
+    ) -> dict[str, Any]:
+        """Find who holds access controls, approves access requests, or administers a product/service.
+
+        Filters specifically to `grants_access` edges and returns any configured
+        `approval_group` and `access_request_url` metadata.
         """
         parsed_type = _safe_subject_type(subject_type) if subject_type else None
         hits = store.search_owners(
             query,
             limit=max(1, min(limit, 25)),
             subject_type=parsed_type,
+            relation=RelationType.GRANTS_ACCESS,
             include_stale=include_stale,
         )
-        return {
-            "query": query,
-            "count": len(hits),
-            "results": [
-                {
-                    "score": h.score,
-                    "is_stale": h.is_stale,
-                    "person": {
-                        "handle": h.person.handle,
-                        "name": h.person.name,
-                        "role": h.person.role,
-                        "team": h.person.team,
-                        "timezone": h.person.timezone,
-                        "async_prefs": h.person.async_prefs,
-                    },
-                    "subject": {
-                        "slug": h.subject.slug,
-                        "name": h.subject.name,
-                        "type": h.subject.type.value,
-                    },
-                    "responsibility": {
-                        "id": h.responsibility.id,
-                        "relation": h.responsibility.relation.value,
-                        "status": h.responsibility.status.value,
-                        "confidence": round(h.responsibility.confidence, 2),
-                        "summary": h.responsibility.summary,
-                        "evidence_count": h.responsibility.evidence_count,
-                        "latest_source": h.responsibility.latest_source,
-                        "last_verified_at": (
-                            h.responsibility.last_verified_at.isoformat()
-                            if h.responsibility.last_verified_at
-                            else None
-                        ),
-                    },
-                    "recent_evidence": [
-                        {
-                            "source": e.source,
-                            "summary": e.summary,
-                            "reference_ref": e.reference_ref,
-                            "created_at": e.created_at.isoformat(),
-                        }
-                        for e in h.recent_evidence
-                    ],
-                }
-                for h in hits
-            ],
-        }
+        return _format_search_hits(query, hits)
 
     @tool
     def get_org_chart(
@@ -171,6 +208,8 @@ def register_tools(mcp: MCPServer, store: OrgAtlasService | OrgStore) -> None:
         reference_ref: str | None = None,
         person_handle: str | None = None,
         source: str = "agent_update",
+        access_request_url: str | None = None,
+        approval_group: str | None = None,
     ) -> dict[str, Any]:
         """Record an inferred responsibility update from recent work.
 
@@ -192,6 +231,8 @@ def register_tools(mcp: MCPServer, store: OrgAtlasService | OrgStore) -> None:
             reference_ref=reference_ref,
             created_by=principal.handle,
             status=ResponsibilityStatus.INFERRED,
+            access_request_url=access_request_url,
+            approval_group=approval_group,
         )
         return {
             "responsibility_id": resp.id,
@@ -296,3 +337,110 @@ def register_tools(mcp: MCPServer, store: OrgAtlasService | OrgStore) -> None:
                 for r in items
             ],
         }
+
+    @tool
+    def get_decisions(
+        subject: str | None = None,
+        query: str | None = None,
+        status: str | None = None,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """List or search structured Architectural Decision Records (ADRs)."""
+        parsed_status = DecisionStatus(status.strip().lower()) if status else None
+        items = store.list_decisions(
+            subject=subject,
+            status=parsed_status,
+            query=query,
+            limit=max(1, min(limit, 100)),
+        )
+        return {
+            "count": len(items),
+            "decisions": [d.model_dump(mode="json") for d in items],
+        }
+
+    @tool
+    def record_decision(
+        subject_name: str,
+        adr_key: str,
+        title: str,
+        context: str,
+        decision: str,
+        consequences: str = "",
+        status: str = "proposed",
+        subject_type: str = "repo",
+        source_path: str | None = None,
+        source_url: str | None = None,
+        decided_at: str | None = None,
+    ) -> dict[str, Any]:
+        """Record or update a structured ADR (Context, Decision, Consequences) for a project/repo."""
+        principal = get_current_principal()
+        rec = store.upsert_decision(
+            subject_name=subject_name,
+            subject_type=_safe_subject_type(subject_type),
+            adr_key=adr_key,
+            title=title,
+            context=context,
+            decision=decision,
+            consequences=consequences,
+            status=DecisionStatus(status.strip().lower()),
+            author_handle=principal.handle,
+            source="agent_update",
+            source_path=source_path,
+            source_url=source_url,
+            decided_at=decided_at,
+        )
+        return rec.model_dump(mode="json")
+
+    @tool
+    def get_system_interactions(
+        subject: str,
+        direction: str = "both",
+    ) -> dict[str, Any]:
+        """Return upstream/downstream interactions for a subject along with connected system owners."""
+        topology = store.get_system_topology(subject)
+        if not topology:
+            return {"found": False, "subject": subject}
+        dir_norm = direction.strip().lower()
+        return {
+            "found": True,
+            "subject": topology.subject.model_dump(mode="json"),
+            "upstream": (
+                [c.model_dump(mode="json") for c in topology.upstream]
+                if dir_norm in ("both", "upstream")
+                else []
+            ),
+            "downstream": (
+                [c.model_dump(mode="json") for c in topology.downstream]
+                if dir_norm in ("both", "downstream")
+                else []
+            ),
+        }
+
+    @tool
+    def propose_interaction(
+        source_subject: str,
+        target_subject: str,
+        relation: str,
+        summary: str,
+        protocol: str | None = None,
+        source_type: str = "repo",
+        target_type: str = "service",
+        reference_ref: str | None = None,
+        source: str = "agent_update",
+    ) -> dict[str, Any]:
+        """Propose an inferred interaction between two repos/services (calls, depends_on, etc.)."""
+        principal = get_current_principal()
+        rec = store.propose_interaction(
+            source_subject_name=source_subject,
+            source_subject_type=_safe_subject_type(source_type),
+            target_subject_name=target_subject,
+            target_subject_type=_safe_subject_type(target_type),
+            relation=InteractionType(relation.strip().lower()),
+            summary=summary,
+            protocol=protocol,
+            source=(source or "agent_update").strip()[:128],
+            reference_ref=reference_ref,
+            created_by=principal.handle,
+            status=ResponsibilityStatus.INFERRED,
+        )
+        return rec.model_dump(mode="json")

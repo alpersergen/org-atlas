@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import shlex
 import stat
 import subprocess
@@ -12,7 +11,9 @@ from typing import Any
 
 import httpx
 
+from org_atlas.config import HookSettings
 from org_atlas.models import RelationType, SubjectType
+from org_atlas.repo_scan import has_repo_metadata, scan_repository
 
 MANAGED_MARKER = "# org-atlas-managed-hook"
 SUPPORTED_HOOKS = ("pre-commit", "pre-push")
@@ -116,6 +117,104 @@ def _default_reference_ref(ctx: dict[str, Any], *, staged: bool) -> str:
     return f"git:{repo}:{branch}:{kind}:{digest}"
 
 
+def sync_repo_metadata(
+    *,
+    repo_dir: Path,
+    url: str,
+    token: str,
+    subject_name: str,
+    subject_type: SubjectType = SubjectType.REPO,
+    strict: bool = False,
+    http_client: httpx.Client | None = None,
+) -> dict[str, Any]:
+    """Scan local ADRs and interactions and push them to Org Atlas."""
+    resolved_url = url.rstrip("/").removesuffix("/mcp")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    def _request(method: str, path: str, payload: dict[str, Any] | None = None) -> httpx.Response:
+        full_url = f"{resolved_url}{path}"
+        if http_client is not None:
+            return http_client.request(method, full_url, headers=headers, json=payload)
+        with httpx.Client(timeout=10.0) as client:
+            return client.request(method, full_url, headers=headers, json=payload)
+
+    known_subjects: set[str] | None = None
+    has_dep_manifest = any(
+        (repo_dir / f).is_file() for f in ("pyproject.toml", "package.json", "go.mod")
+    ) or any(repo_dir.glob("*.csproj"))
+    if has_dep_manifest:
+        try:
+            s_resp = _request("GET", "/api/subjects")
+            if s_resp.status_code == 200:
+                known_subjects = {
+                    str(s.get("name") or "") for s in s_resp.json().get("subjects", []) if s.get("name")
+                }
+        except Exception:
+            if strict:
+                raise
+            known_subjects = None
+
+    decisions, interactions = scan_repository(
+        repo_dir,
+        subject_name=subject_name,
+        subject_type=subject_type,
+        known_subjects=known_subjects,
+    )
+    sent_decisions = 0
+    sent_interactions = 0
+    try:
+        for dec in decisions:
+            r = _request(
+                "POST",
+                "/api/decisions",
+                {
+                    "subject_name": dec.subject_name,
+                    "subject_type": dec.subject_type.value,
+                    "adr_key": dec.adr_key,
+                    "title": dec.title,
+                    "context": dec.context,
+                    "decision": dec.decision,
+                    "consequences": dec.consequences,
+                    "status": dec.status.value,
+                    "author_handle": dec.author_handle,
+                    "source": "git_hook:adr",
+                    "source_path": dec.source_path,
+                    "source_url": dec.source_url,
+                    "decided_at": dec.decided_at,
+                },
+            )
+            r.raise_for_status()
+            sent_decisions += 1
+        for inter in interactions:
+            r = _request(
+                "POST",
+                "/api/interactions",
+                {
+                    "source_subject_name": inter.source_subject_name,
+                    "source_subject_type": inter.source_subject_type.value,
+                    "target_subject_name": inter.target_subject_name,
+                    "target_subject_type": inter.target_subject_type.value,
+                    "relation": inter.relation.value,
+                    "summary": inter.summary,
+                    "protocol": inter.protocol,
+                    "source": "git_hook:scan",
+                    "reference_ref": inter.reference_ref,
+                    "confidence": inter.confidence,
+                },
+            )
+            r.raise_for_status()
+            sent_interactions += 1
+    except Exception as exc:
+        if strict:
+            raise RuntimeError(f"Failed to sync repo metadata: {exc}") from exc
+        return {
+            "decisions_sent": sent_decisions,
+            "interactions_sent": sent_interactions,
+            "error": str(exc),
+        }
+    return {"decisions_sent": sent_decisions, "interactions_sent": sent_interactions}
+
+
 def submit_hook_update(
     *,
     repo_dir: Path | None = None,
@@ -130,17 +229,16 @@ def submit_hook_update(
     person_handle: str | None = None,
     staged: bool = False,
     strict: bool = False,
+    sync_repo: bool = True,
     http_client: httpx.Client | None = None,
 ) -> dict[str, Any]:
     """Send an inferred responsibility update from a git hook to Org Atlas."""
     resolved_dir = (repo_dir or Path.cwd()).resolve()
-    resolved_url = (url or os.environ.get("ORG_ATLAS_URL") or "http://127.0.0.1:8765").rstrip("/")
+    cfg = HookSettings()
+    resolved_url = (url or cfg.url or "http://127.0.0.1:8765").rstrip("/")
     # Strip trailing /mcp if the user reused their MCP URL env var
-    if resolved_url.endswith("/mcp"):
-        resolved_url = resolved_url[:-4]
-    elif resolved_url.endswith("/mcp/"):
-        resolved_url = resolved_url[:-5]
-    resolved_token = token or os.environ.get("ORG_ATLAS_TOKEN")
+    resolved_url = resolved_url.removesuffix("/mcp")
+    resolved_token = token or cfg.token
 
     if not resolved_token:
         msg = "ORG_ATLAS_TOKEN is not set; skipping Org Atlas hook submission."
@@ -150,10 +248,10 @@ def submit_hook_update(
 
     ctx = detect_git_context(resolved_dir, staged=staged)
     source = (label or ("git_hook:pre_commit" if staged else "git_hook:pre_push")).strip()
-    final_subject = (subject_name or os.environ.get("ORG_ATLAS_SUBJECT") or ctx["repo_name"]).strip()
+    final_subject = (subject_name or cfg.subject or ctx["repo_name"]).strip()
     final_summary = (
         summary
-        or os.environ.get("ORG_ATLAS_SUMMARY")
+        or cfg.summary
         or build_git_summary(ctx, staged=staged)
     ).strip()
     final_ref = (reference_ref or _default_reference_ref(ctx, staged=staged)).strip()
@@ -180,7 +278,24 @@ def submit_hook_update(
                 resp = client.post(endpoint, headers=headers, json=payload)
         resp.raise_for_status()
         body = resp.json()
-        return {"sent": True, "skipped": False, "source": source, "status_code": resp.status_code, "response": body}
+        result: dict[str, Any] = {
+            "sent": True,
+            "skipped": False,
+            "source": source,
+            "status_code": resp.status_code,
+            "response": body,
+        }
+        if sync_repo and has_repo_metadata(resolved_dir):
+            result["repo_sync"] = sync_repo_metadata(
+                repo_dir=resolved_dir,
+                url=resolved_url,
+                token=resolved_token,
+                subject_name=final_subject,
+                subject_type=subject_type,
+                strict=strict,
+                http_client=http_client,
+            )
+        return result
     except Exception as exc:
         if strict:
             raise RuntimeError(f"Failed to submit Org Atlas hook update: {exc}") from exc

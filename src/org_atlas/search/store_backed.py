@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from org_atlas.config import Settings
 from org_atlas.embeddings.base import EmbeddingProvider
-from org_atlas.models import SearchHit, SubjectType
+from org_atlas.models import RelationType, SearchHit, SubjectType
 from org_atlas.search.base import SearchDocument
 from org_atlas.storage.base import OrgStore
 
@@ -43,11 +43,13 @@ class StoreBackedSearchIndex:
         *,
         limit: int = 10,
         subject_type: SubjectType | None = None,
+        relation: RelationType | None = None,
         include_stale: bool = True,
     ) -> list[SearchHit]:
         return self.store.search_owners(
             query,
             limit=limit,
             subject_type=subject_type,
+            relation=relation,
             include_stale=include_stale,
         )

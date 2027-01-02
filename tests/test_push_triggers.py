@@ -19,7 +19,7 @@ from org_atlas.hooks import (
     submit_hook_update,
     uninstall_git_hook,
 )
-from org_atlas.models import RelationType, ResponsibilityStatus, SubjectType
+from org_atlas.models import ResponsibilityStatus
 from org_atlas.seed import seed_demo_data
 from org_atlas.server.app import create_app
 
