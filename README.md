@@ -204,6 +204,7 @@ uv run ty check
 uv run ruff check src tests
 uv run pytest -v
 uv build
+uv run python scripts/release.py current --dry-run  # or patch | minor | major | X.Y.Z
 ```
 
 ## License
